@@ -1,8 +1,9 @@
 import type { InpaintResult, ProgressUpdate, WatermarkEngine } from '../types/engine'
-import type { WorkerCommand, WorkerRequest, WorkerResponse } from './workerProtocol'
+import type { ImageModel, WorkerCommand, WorkerRequest, WorkerResponse } from './workerProtocol'
 
 const DEFAULT_MODEL_URL =
   'https://huggingface.co/andraniksargsyan/migan/resolve/main/migan_pipeline_v2.onnx'
+const DEFAULT_LAMA_URL = 'https://huggingface.co/Carve/LaMa-ONNX/resolve/main/lama.onnx'
 
 type OnProgress = (update: ProgressUpdate) => void
 type WorkerCompletion = Extract<WorkerResponse, { kind: 'initialized' | 'result' }>
@@ -15,6 +16,7 @@ interface PendingRequest {
 
 export function createInpaintEngine(
   modelUrl = import.meta.env.VITE_INPAINT_MODEL_URL || DEFAULT_MODEL_URL,
+  lamaUrl = import.meta.env.VITE_LAMA_MODEL_URL || DEFAULT_LAMA_URL,
 ): WatermarkEngine {
   let worker: Worker | undefined
   let nextId = 0
@@ -55,13 +57,14 @@ export function createInpaintEngine(
     return instance
   }
 
-  async function call(command: WorkerCommand, onProgress?: OnProgress): Promise<WorkerCompletion> {
+  async function call(command: WorkerCommand, model: ImageModel, onProgress?: OnProgress) {
     const id = nextId++
     try {
       const request: WorkerRequest = {
         ...command,
         id,
-        modelUrl: new URL(modelUrl, document.baseURI).href,
+        model,
+        modelUrl: new URL(model === 'lama' ? lamaUrl : modelUrl, document.baseURI).href,
       }
       const instance = getWorker()
       return await new Promise<WorkerCompletion>((resolve, reject) => {
@@ -92,7 +95,7 @@ export function createInpaintEngine(
   return {
     async init(onProgress) {
       try {
-        await call({ kind: 'init' }, onProgress)
+        await call({ kind: 'init' }, 'migan', onProgress)
       } catch (error) {
         reportError(onProgress, error)
       }
@@ -106,6 +109,7 @@ export function createInpaintEngine(
         const mask = await createImageBitmap(req.maskCanvas)
         const response = await call(
           { kind: 'inpaint', originalImage: req.originalImage, mask, featherPx },
+          req.model ?? 'migan',
           onProgress,
         )
         if (response.kind !== 'result') throw new Error('The worker returned no image.')

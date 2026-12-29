@@ -1,6 +1,6 @@
-# Image Watermark Remover
+# Watermark Remover
 
-A Vite, React, TypeScript, and Tailwind CSS v4 scaffold with browser-only inpainting. The current app is a placeholder for the canvas UI. The engine runs ONNX Runtime Web in a dedicated worker. It requires no backend, paid API, or image upload.
+The app processes images in the browser with ONNX Runtime Web. The repository also exports a browser-only video engine using single-threaded FFmpeg WASM. Both engines run in workers. Neither requires a backend, paid API, or media upload.
 
 ## Development
 
@@ -11,14 +11,21 @@ npm run build
 npm run preview
 ```
 
-Use a current browser with module workers, OffscreenCanvas, and WebAssembly SIMD. Use HTTPS or localhost for WebGPU and persistent model caching.
+Use a current browser with module workers, OffscreenCanvas, and WebAssembly SIMD. HTTPS or localhost enables WebGPU and persistent model caching.
 
-## Model and engine
+## Image inpainting
 
-The default URL points to the [official MI-GAN v2 ONNX pipeline](https://github.com/Picsart-AI-Research/MI-GAN#for-developers). The first use downloads the model. The worker reuses its ONNX session and stores the model in browser Cache Storage when available. Clearing site data or changing the model URL can trigger another download. See the [upstream model terms](https://github.com/Picsart-AI-Research/MI-GAN#pre-trained-weights) for usage and redistribution.
+Import `inpaintEngine` from `src/engine/inpaintEngine.ts`. Call `init(onProgress)` to warm up MI-GAN or pass `model: 'lama'` to `removeWatermark({ originalImage, maskCanvas, featherPx, model }, onProgress)` to load LaMa on demand. Use white to mark removal and black or transparency for unmasked pixels. Each model is cached by URL and uses WebGPU with WASM fallback.
 
-Set `VITE_INPAINT_MODEL_URL` in `.env.local` before running Vite to host a copy elsewhere. Use a versioned URL that serves the MI-GAN v2 pipeline with the `image`, `mask`, and `result` tensor names and dynamic NCHW uint8 inputs and output. Cross-origin hosting requires CORS. The production build includes the engine, worker, and runtime assets.
+- `VITE_INPAINT_MODEL_URL` defaults to the [official MI-GAN v2 ONNX pipeline](https://github.com/Picsart-AI-Research/MI-GAN#for-developers). It accepts NCHW uint8 `image` and `mask` inputs, with 0 denoting a masked pixel, and returns a uint8 `result`. See the [upstream weights terms](https://github.com/Picsart-AI-Research/MI-GAN#pre-trained-weights).
+- `VITE_LAMA_MODEL_URL` defaults to [Carve/LaMa-ONNX](https://huggingface.co/Carve/LaMa-ONNX). Use a compatible export with NCHW float32 `image` and `mask` inputs in [0, 1], with 1 denoting a masked pixel, and a single NCHW RGB output. Set `VITE_LAMA_OUTPUT_RANGE` to `1` or `255` to specify the float RGB range explicitly. The default infers it from the output values.
 
-Import `inpaintEngine` from `src/engine/inpaintEngine.ts`. Call `init(onProgress)` to warm up the model or call `removeWatermark({ originalImage, maskCanvas, featherPx }, onProgress)` to load it on demand. Progress is reported on a 0–1 scale. The mask canvas uses white for removal and black or transparent for unmasked pixels. The worker scales mask coordinates to the decoded image dimensions if needed.
+Set URL overrides in `.env.local` before running Vite. External origins must allow CORS. Use versioned URLs to avoid serving stale weights from Cache Storage.
 
-The worker tries WebGPU first and falls back to WASM. The export keeps the decoded image dimensions and original PNG, JPEG, or WebP format. Feathering defaults to 3 pixels and stays inside the selection. The compositor preserves all unmasked canvas pixels. PNG encoding is lossless. JPEG and WebP exports request quality 0.98, and their lossy encoders can change unmasked pixels in the encoded file. Canvas export re-encodes the image without the original file metadata. An empty mask returns the original file as-is.
+Selections up to 512×512 use a native-resolution crop with surrounding context. Smaller images are padded, and larger selections are scaled to the model size. The worker composites the result at original dimensions and feathers inward by 3 pixels by default. PNG export preserves unmasked canvas pixels. JPEG and WebP are encoded at quality 0.98 and can change unmasked pixels through compression. An empty mask returns the original file.
+
+## Video removal
+
+Import `videoEngine` from `src/engine/videoEngine.ts`. Call `removeWatermark({ videoFile, boxes, startTimeSec, endTimeSec }, onProgress)`. Boxes use native encoded video pixel coordinates and are clamped to the interior so FFmpeg can sample surrounding pixels. Optional times control when the filters apply. The output keeps the full timeline and copies all audio streams. The engine returns H.264 in MP4 for compatible audio and H.264 in Matroska for other audio codecs. Odd dimensions are padded to even values for H.264.
+
+Progress callbacks report values from 0 to 1. The single-threaded video engine works without cross-origin isolation. The production bundle keeps both large WASM binaries off the static host to fit size limits such as those on Cloudflare Pages. They default to versioned jsDelivr URLs. Set `VITE_ORT_WASM_URL` or `VITE_FFMPEG_WASM_URL` to serve the exact matching binary from another host.

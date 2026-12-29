@@ -10,6 +10,7 @@ export interface InpaintRequest {
   originalImage: Blob
   maskCanvas: HTMLCanvasElement
   featherPx?: number
+  model?: 'migan' | 'lama'
 }
 
 export interface InpaintResult {
@@ -23,4 +24,32 @@ export interface WatermarkEngine {
     req: InpaintRequest,
     onProgress?: (u: ProgressUpdate) => void,
   ): Promise<InpaintResult>
+}
+
+export interface VideoBox {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+export interface VideoRemoveRequest {
+  videoFile: File | Blob
+  boxes: VideoBox[]
+  startTimeSec?: number
+  endTimeSec?: number
+}
+
+export interface VideoRemoveResult {
+  cleanedBlob: Blob
+  durationMs: number
+  mimeType: string
+}
+
+export interface VideoWatermarkEngine {
+  init(onProgress?: (u: ProgressUpdate) => void): Promise<void>
+  removeWatermark(
+    req: VideoRemoveRequest,
+    onProgress?: (u: ProgressUpdate) => void,
+  ): Promise<VideoRemoveResult>
 }

@@ -5,7 +5,7 @@ import { defaultClientConditions, defineConfig } from 'vite'
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   optimizeDeps: {
-    exclude: ['onnxruntime-web'],
+    exclude: ['onnxruntime-web', '@ffmpeg/ffmpeg'],
   },
   resolve: {
     conditions: [...defaultClientConditions, 'onnxruntime-web-use-extern-wasm'],
@@ -14,13 +14,17 @@ export default defineConfig({
     format: 'es',
   },
   build: {
-    // Build the worker and its assets even while the UI is a placeholder.
+    // Bundle both engines independently while the UI exposes only image editing.
     rolldownOptions: {
-      input: { app: 'index.html', engine: 'src/engine/inpaintEngine.ts' },
+      input: {
+        app: 'index.html',
+        engine: 'src/engine/inpaintEngine.ts',
+        'video-engine': 'src/engine/videoEngine.ts',
+      },
       preserveEntrySignatures: 'strict',
       output: {
         entryFileNames: (entry) =>
-          entry.name === 'engine' ? 'assets/engine.js' : 'assets/[name]-[hash].js',
+          entry.name === 'app' ? 'assets/[name]-[hash].js' : 'assets/[name].js',
       },
     },
   },
