@@ -1,0 +1,483 @@
+:root {
+  color-scheme: dark;
+
+  /* Core studio surfaces */
+  --wm-bg: #0b0d10;
+  --wm-bg-subtle: #101318;
+  --wm-surface: #141820;
+  --wm-surface-elevated: #1a1f29;
+  --wm-surface-hover: #222835;
+  --wm-surface-active: #283040;
+
+  /* Borders & hairlines */
+  --wm-border: rgba(255, 255, 255, 0.09);
+  --wm-border-strong: rgba(255, 255, 255, 0.17);
+  --wm-border-ui: rgba(255, 255, 255, 0.24);
+
+  /* Ink */
+  --wm-text: #f1f5f9;
+  --wm-text-muted: #98a2b3;
+  --wm-text-dim: #6f7a8c;
+
+  /* Precision studio accent (teal-cyan, high contrast on dark) */
+  --wm-accent: #2dd4bf;
+  --wm-accent-hover: #5eead4;
+  --wm-accent-soft: rgba(45, 212, 191, 0.14);
+  --wm-accent-ink: #042f2e;
+
+  /* Mask overlay & semantic states */
+  --wm-mask-rgb: 239, 68, 68;
+  --wm-danger: #f87171;
+  --wm-danger-soft: rgba(239, 68, 68, 0.14);
+  --wm-danger-border: rgba(248, 113, 113, 0.42);
+  --wm-success: #34d399;
+  --wm-success-soft: rgba(52, 211, 153, 0.14);
+  --wm-warning: #fbbf24;
+  --wm-warning-soft: rgba(251, 191, 36, 0.12);
+
+  /* Scrollbars */
+  --wm-scrollbar-track: #101318;
+  --wm-scrollbar-thumb: #4b5563;
+  scrollbar-color: var(--wm-scrollbar-thumb) var(--wm-scrollbar-track);
+  accent-color: var(--wm-accent);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  background-color: var(--wm-bg);
+  color: var(--wm-text);
+  font-family:
+    'Inter',
+    ui-sans-serif,
+    system-ui,
+    -apple-system,
+    BlinkMacSystemFont,
+    'Segoe UI',
+    Roboto,
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Legacy WebKit scrollbar fallback */
+@supports not (scrollbar-color: auto) {
+  .wm-scroll {
+    scrollbar-width: auto;
+  }
+
+  .wm-scroll::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  .wm-scroll::-webkit-scrollbar-thumb {
+    background: var(--wm-scrollbar-thumb);
+    border-radius: 999px;
+  }
+
+  .wm-scroll::-webkit-scrollbar-track {
+    background: var(--wm-scrollbar-track);
+  }
+}
+
+/* Subtle studio transparency checkerboard */
+.wm-checker {
+  background-color: #151921;
+  background-image:
+    linear-gradient(45deg, #1d222c 25%, transparent 25%),
+    linear-gradient(-45deg, #1d222c 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #1d222c 75%),
+    linear-gradient(-45deg, transparent 75%, #1d222c 75%);
+  background-size: 20px 20px;
+  background-position: 0 0, 0 10px, 10px -10px, -10px 0;
+}
+
+/* Fine dark-room stage background */
+.wm-stage {
+  background-color: #090b0e;
+  background-image: radial-gradient(circle at 50% 0%, rgba(255, 255, 255, 0.03), transparent 55%);
+}
+
+/* Crisp studio surface */
+.wm-panel {
+  background-color: var(--wm-surface);
+  border: 1px solid var(--wm-border);
+}
+
+/* Shared accessible button transitions */
+.wm-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  border-radius: 0.55rem;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease,
+    transform 100ms ease,
+    opacity 140ms ease;
+}
+
+.wm-btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.wm-btn:focus-visible {
+  outline: 2px solid var(--wm-accent);
+  outline-offset: 2px;
+}
+
+.wm-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.wm-btn-primary {
+  background-color: var(--wm-accent);
+  color: var(--wm-accent-ink);
+  border: 1px solid transparent;
+  font-weight: 600;
+}
+
+.wm-btn-primary:hover:not(:disabled) {
+  background-color: var(--wm-accent-hover);
+}
+
+.wm-btn-secondary {
+  background-color: var(--wm-surface-elevated);
+  color: var(--wm-text);
+  border: 1px solid var(--wm-border-strong);
+}
+
+.wm-btn-secondary:hover:not(:disabled) {
+  background-color: var(--wm-surface-hover);
+  border-color: var(--wm-border-ui);
+}
+
+.wm-btn-ghost {
+  background-color: transparent;
+  color: var(--wm-text-muted);
+  border: 1px solid transparent;
+}
+
+.wm-btn-ghost:hover:not(:disabled) {
+  background-color: var(--wm-surface-hover);
+  color: var(--wm-text);
+}
+
+.wm-btn-tool {
+  background-color: transparent;
+  color: var(--wm-text-muted);
+  border: 1px solid transparent;
+}
+
+.wm-btn-tool:hover:not(:disabled) {
+  background-color: var(--wm-surface-hover);
+  color: var(--wm-text);
+}
+
+.wm-btn-tool[data-active='true'] {
+  background-color: var(--wm-surface-active);
+  color: var(--wm-text);
+  border-color: var(--wm-border-ui);
+}
+
+.wm-btn-tool[data-active='true'][data-tool='brush'] {
+  background-color: var(--wm-danger-soft);
+  color: #fecaca;
+  border-color: var(--wm-danger-border);
+}
+
+.wm-btn-tool[data-active='true'][data-tool='eraser'] {
+  background-color: var(--wm-accent-soft);
+  color: #99f6e4;
+  border-color: rgba(45, 212, 191, 0.42);
+}
+
+/* Native accessible custom range slider */
+.wm-slider {
+  --slider-track-size: 0.35rem;
+  --slider-thumb-size: 1rem;
+  --slider-track-radius: 999px;
+  --slider-thumb-radius: 50%;
+  --slider-track-color: #313949;
+  --slider-fill-color: var(--wm-accent);
+  --slider-thumb-color: #f8fafc;
+  --slider-direction: to right;
+  --attr-min: 0;
+  --attr-max: 100;
+  --control-value: 50;
+  --slider-progress: calc(
+    (var(--control-value) - var(--attr-min)) / max(1, (var(--attr-max) - var(--attr-min))) * 100%
+  );
+
+  appearance: none;
+  -webkit-appearance: none;
+  inline-size: 100%;
+  block-size: 1.75rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.wm-slider:dir(rtl) {
+  --slider-direction: to left;
+}
+
+.wm-slider:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.wm-slider:focus-visible {
+  outline: 2px solid var(--wm-accent);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+
+/* WebKit/Blink */
+.wm-slider::-webkit-slider-runnable-track {
+  block-size: var(--slider-track-size);
+  border: 0;
+  border-radius: var(--slider-track-radius);
+  background: linear-gradient(
+    var(--slider-direction),
+    var(--slider-fill-color) var(--slider-progress),
+    var(--slider-track-color) var(--slider-progress)
+  );
+}
+
+.wm-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  inline-size: var(--slider-thumb-size);
+  block-size: var(--slider-thumb-size);
+  margin-block-start: calc((var(--slider-track-size) - var(--slider-thumb-size)) / 2);
+  border: 2px solid #0b0d10;
+  border-radius: var(--slider-thumb-radius);
+  background: var(--slider-thumb-color);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
+  transition: transform 120ms ease;
+}
+
+.wm-slider:hover:not(:disabled)::-webkit-slider-thumb {
+  transform: scale(1.12);
+}
+
+/* Firefox */
+.wm-slider::-moz-range-track {
+  block-size: var(--slider-track-size);
+  border: 0;
+  border-radius: var(--slider-track-radius);
+  background: var(--slider-track-color);
+}
+
+.wm-slider::-moz-range-progress {
+  block-size: var(--slider-track-size);
+  border-radius: var(--slider-track-radius);
+  background: var(--slider-fill-color);
+}
+
+.wm-slider::-moz-range-thumb {
+  inline-size: var(--slider-thumb-size);
+  block-size: var(--slider-thumb-size);
+  border: 2px solid #0b0d10;
+  border-radius: var(--slider-thumb-radius);
+  background: var(--slider-thumb-color);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.55);
+  transition: transform 120ms ease;
+}
+
+.wm-slider:hover:not(:disabled)::-moz-range-thumb {
+  transform: scale(1.12);
+}
+
+.wm-slider-danger {
+  --slider-fill-color: var(--wm-danger);
+}
+
+/* Custom semantic native <progress> */
+.wm-progress {
+  --progress-bar-radius: 999px;
+  --progress-bar-track: #262d3b;
+  --progress-bar-fill: var(--wm-accent);
+  --progress-bar-indeterminate-size: 32%;
+  --progress-bar-indeterminate-animation-duration: 1.4s;
+
+  appearance: none;
+  -webkit-appearance: none;
+  border: 0 solid;
+  border-radius: var(--progress-bar-radius);
+  overflow: clip;
+  inline-size: 100%;
+  block-size: 0.5rem;
+  background: var(--progress-bar-track);
+  container-type: inline-size;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wm-progress {
+    --progress-bar-indeterminate-animation-duration: 8s;
+  }
+}
+
+.wm-progress:dir(rtl) {
+  --progress-bar-indeterminate-animation: wm-progress-indeterminate
+    var(--progress-bar-indeterminate-animation-duration) infinite linear reverse;
+}
+
+.wm-progress:indeterminate {
+  --progress-bar-animation: var(
+    --progress-bar-indeterminate-animation,
+    wm-progress-indeterminate var(--progress-bar-indeterminate-animation-duration) infinite linear
+  );
+}
+
+.wm-progress::-webkit-progress-bar {
+  background: transparent;
+}
+
+.wm-progress::-webkit-progress-value {
+  background: var(--progress-bar-fill);
+  border-radius: var(--progress-bar-radius);
+  transition: inline-size 220ms ease-out;
+  animation: var(--progress-bar-animation, revert-rule);
+}
+
+.wm-progress::-moz-progress-bar {
+  background: var(--progress-bar-fill);
+  border-radius: var(--progress-bar-radius);
+  transition: inline-size 220ms ease-out;
+  animation: var(--progress-bar-animation, revert-rule);
+}
+
+@keyframes wm-progress-indeterminate {
+  from,
+  to {
+    inline-size: var(--progress-bar-indeterminate-size);
+    margin-right: auto;
+  }
+  from {
+    translate: -100%;
+  }
+  to {
+    translate: 100cqi;
+  }
+}
+
+/* Upload zone active state */
+.wm-dropzone {
+  background-color: var(--wm-surface);
+  border: 1.5px dashed var(--wm-border-ui);
+  transition:
+    background-color 160ms ease,
+    border-color 160ms ease,
+    transform 160ms ease;
+}
+
+.wm-dropzone:hover {
+  background-color: var(--wm-surface-elevated);
+  border-color: rgba(255, 255, 255, 0.34);
+}
+
+.wm-dropzone[data-dragging='true'] {
+  background-color: var(--wm-accent-soft);
+  border-color: var(--wm-accent);
+  transform: scale(1.005);
+}
+
+.wm-dropzone:focus-within {
+  border-color: var(--wm-accent);
+}
+
+/* Keyboard hint keycap */
+.wm-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.25rem;
+  height: 1.2rem;
+  padding: 0 0.3rem;
+  border-radius: 0.25rem;
+  background-color: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  font-size: 0.65rem;
+  font-weight: 500;
+  color: var(--wm-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Before/after split handle keyboard focus */
+.wm-split-range {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: ew-resize;
+  z-index: 20;
+}
+
+.wm-split-shell:has(.wm-split-range:focus-visible) .wm-split-knob {
+  outline: 2px solid var(--wm-accent);
+  outline-offset: 3px;
+}
+
+/* Forced colors support */
+@media (forced-colors: active) {
+  .wm-panel,
+  .wm-dropzone,
+  .wm-btn {
+    border-color: CanvasText;
+  }
+
+  .wm-btn-primary {
+    background-color: Highlight;
+    color: HighlightText;
+  }
+}
+
+/* Respect reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  .wm-btn,
+  .wm-dropzone,
+  .wm-slider::-webkit-slider-thumb,
+  .wm-slider::-moz-range-thumb {
+    transition: none;
+  }
+}
+
+@keyframes wm-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.wm-spin {
+  animation: wm-spin 0.9s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wm-spin {
+    animation-duration: 3s;
+  }
+}
