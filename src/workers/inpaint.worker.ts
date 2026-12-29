@@ -77,7 +77,7 @@ async function infer(
   const active = await getSession(model, modelUrl, report)
   report('processing', 0.75, 'Inpainting the selected area')
   try {
-    return await active.session.run(feeds)
+    return await predict(active.session)
   } catch (error) {
     if (active.provider !== 'webgpu') throw error
 
@@ -87,7 +87,16 @@ async function infer(
     active.session = await ort.InferenceSession.create(active.bytes, { executionProviders: ['wasm'] })
     active.provider = 'wasm'
     sessions.set(model, active)
-    return active.session.run(feeds)
+    return predict(active.session)
+  }
+
+  async function predict(session: ort.InferenceSession) {
+    const outputs = await session.run(feeds)
+    try {
+      return readPrediction(model, outputs)
+    } finally {
+      for (const tensor of Object.values(outputs)) tensor.dispose()
+    }
   }
 }
 
@@ -95,9 +104,13 @@ function createFeeds(model: ImageModel, rgb: Uint8Array, known: Uint8Array) {
   const rgbShape = [1, 3, MODEL_SIZE, MODEL_SIZE]
   const maskShape = [1, 1, MODEL_SIZE, MODEL_SIZE]
   if (model === 'lama') {
+    const mask = Float32Array.from(known, (value) => value === 0 ? 1 : 0)
+    // Zero all three planes where LaMa should inpaint. This is idempotent for
+    // exports that also multiply by (1 - mask) inside the graph.
+    const image = Float32Array.from(rgb, (value, i) => mask[i % mask.length] ? 0 : value / 255)
     return {
-      image: new ort.Tensor('float32', Float32Array.from(rgb, (value) => value / 255), rgbShape),
-      mask: new ort.Tensor('float32', Float32Array.from(known, (value) => value === 0 ? 1 : 0), maskShape),
+      image: new ort.Tensor('float32', image, rgbShape),
+      mask: new ort.Tensor('float32', mask, maskShape),
     }
   }
   return {
@@ -107,7 +120,7 @@ function createFeeds(model: ImageModel, rgb: Uint8Array, known: Uint8Array) {
 }
 
 function readPrediction(model: ImageModel, outputs: Record<string, ort.Tensor>) {
-  const result = model === 'migan' ? outputs.result : (outputs.output ?? Object.values(outputs)[0])
+  const result = model === 'migan' ? outputs.result : outputs.output
   const expectedShape = [1, 3, MODEL_SIZE, MODEL_SIZE]
   if (
     !result ||
@@ -116,15 +129,34 @@ function readPrediction(model: ImageModel, outputs: Record<string, ort.Tensor>) 
   ) {
     throw new Error(`${modelNames[model]} must return a 512×512 NCHW RGB image.`)
   }
-  if (result.type === 'uint8') return result.data as Uint8Array
-  if (model === 'lama' && result.type === 'float32') {
+  let rgb: Uint8Array | Float32Array
+  let multiplier = 1
+  if (result.type === 'uint8') {
+    rgb = result.data as Uint8Array
+  } else if (model === 'lama' && result.type === 'float32') {
     const data = result.data as Float32Array
+    let max = -Infinity
+    for (const value of data) {
+      if (!Number.isFinite(value)) throw new Error('LaMa returned non-finite RGB values.')
+      if (value > max) max = value
+    }
     const range = import.meta.env.VITE_LAMA_OUTPUT_RANGE
-    // Common LaMa exports return float RGB in either [0, 1] or [0, 255].
-    const normalized = range === '1' || (range !== '255' && !data.some((value) => value > 1))
-    return Uint8ClampedArray.from(data, (value) => value * (normalized ? 255 : 1))
+    // Allow modest overshoot on normalized predictions before clamping to byte RGB.
+    if (range === '1' || (range !== '255' && max <= 1.5)) multiplier = 255
+    rgb = data
+  } else {
+    throw new Error(`${modelNames[model]} returned an unsupported pixel type (${result.type}).`)
   }
-  throw new Error(`${modelNames[model]} returned an unsupported pixel type (${result.type}).`)
+
+  const pixels = MODEL_SIZE * MODEL_SIZE
+  const rgba = new Uint8ClampedArray(pixels * 4)
+  for (let p = 0, i = 0; p < pixels; p++, i += 4) {
+    rgba[i] = rgb[p] * multiplier
+    rgba[i + 1] = rgb[p + pixels] * multiplier
+    rgba[i + 2] = rgb[p + pixels * 2] * multiplier
+    rgba[i + 3] = 255
+  }
+  return rgba
 }
 
 async function inpaint(
@@ -150,19 +182,14 @@ async function inpaint(
   const { mask, region } = selection
   const { x, y, width, height } = region
   const original = context.getImageData(x, y, width, height)
-  const crop = projectCrop(canvas, region, mask)
+  const crop = projectCrop(canvas, region, mask, original)
   const feeds = createFeeds(model, crop.rgb, crop.known)
 
   try {
-    const outputs = await infer(model, modelUrl, feeds, report)
-    try {
-      const prediction = readPrediction(model, outputs)
-      report('processing', 0.9, 'Compositing at original resolution')
-      composite(original, prediction, selection, request.featherPx, crop, canvas)
-      context.putImageData(original, x, y)
-    } finally {
-      for (const tensor of Object.values(outputs)) tensor.dispose()
-    }
+    const prediction = await infer(model, modelUrl, feeds, report)
+    report('processing', 0.9, 'Compositing at original resolution')
+    composite(original, prediction, selection, request.featherPx, crop, canvas)
+    context.putImageData(original, x, y)
   } finally {
     feeds.image.dispose()
     feeds.mask.dispose()
