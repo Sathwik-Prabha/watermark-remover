@@ -31,13 +31,14 @@ import {
 } from './Icons'
 
 type ToolMode = 'brush' | 'eraser' | 'pan'
+type ImageModel = 'migan' | 'lama'
 
 interface MaskEditorProps {
   image: LoadedImage
   isBusy: boolean
   error: string | null
   onDismissError: () => void
-  onSubmit: (maskCanvas: HTMLCanvasElement, featherPx: number) => void
+  onSubmit: (maskCanvas: HTMLCanvasElement, featherPx: number, model: ImageModel) => void
   onActiveChange?: boolean
 }
 
@@ -76,6 +77,7 @@ export function MaskEditor({
   )
 
   const [tool, setTool] = useState<ToolMode>('brush')
+  const [model, setModel] = useState<ImageModel>('migan')
   const [spacePressed, setSpacePressed] = useState(false)
   const [brushSize, setBrushSize] = useState(() =>
     getDefaultBrushSize(image.width, image.height),
@@ -516,8 +518,8 @@ export function MaskEditor({
     }
     setMaskHint(null)
     const binaryMaskCanvas = buildBinaryMaskCanvas(overlay)
-    onSubmit(binaryMaskCanvas, featherPx)
-  }, [isBusy, featherPx, onSubmit])
+    onSubmit(binaryMaskCanvas, featherPx, model)
+  }, [isBusy, featherPx, model, onSubmit])
 
   const cursorDiameter = Math.max(4, brushSize * zoom)
   const zoomPercent = Math.round(zoom * 100)
@@ -535,7 +537,7 @@ export function MaskEditor({
         {/* File metadata */}
         <div className="flex min-w-0 items-center gap-2.5">
           <span
-            className="max-w-[180px] truncate text-xs font-medium text-[var(--wm-text)] sm:max-w-[260px]"
+            className="max-w-[160px] truncate text-xs font-medium text-[var(--wm-text)] sm:max-w-[220px]"
             title={image.name}
           >
             {image.name}
@@ -549,9 +551,51 @@ export function MaskEditor({
           >
             {formatDimensions(image.width, image.height)} px
           </span>
-          <span className="hidden text-[11px] tabular-nums text-[var(--wm-text-dim)] md:inline">
+          <span className="hidden text-[11px] tabular-nums text-[var(--wm-text-dim)] lg:inline">
             {formatBytes(image.sizeBytes)}
           </span>
+        </div>
+
+        {/* Model quality selector */}
+        <div
+          className="flex items-center gap-1 rounded-lg border p-0.5"
+          style={{
+            backgroundColor: 'var(--wm-bg-subtle)',
+            borderColor: 'var(--wm-border)',
+          }}
+          role="radiogroup"
+          aria-label="Inpainting model quality"
+        >
+          <button
+            type="button"
+            role="radio"
+            aria-checked={model === 'migan'}
+            disabled={isBusy}
+            onClick={() => setModel('migan')}
+            className="wm-btn h-7 rounded-md px-2.5 text-[11px]"
+            style={{
+              backgroundColor: model === 'migan' ? 'var(--wm-surface-active)' : 'transparent',
+              color: model === 'migan' ? 'var(--wm-text)' : 'var(--wm-text-muted)',
+              borderColor: model === 'migan' ? 'var(--wm-border-ui)' : 'transparent',
+            }}
+          >
+            Fast (MI-GAN)
+          </button>
+          <button
+            type="button"
+            role="radio"
+            aria-checked={model === 'lama'}
+            disabled={isBusy}
+            onClick={() => setModel('lama')}
+            className="wm-btn h-7 rounded-md px-2.5 text-[11px]"
+            style={{
+              backgroundColor: model === 'lama' ? 'var(--wm-accent-soft)' : 'transparent',
+              color: model === 'lama' ? '#99f6e4' : 'var(--wm-text-muted)',
+              borderColor: model === 'lama' ? 'rgba(45, 212, 191, 0.42)' : 'transparent',
+            }}
+          >
+            High Quality (LaMa)
+          </button>
         </div>
 
         {/* Zoom controls */}
@@ -593,6 +637,24 @@ export function MaskEditor({
           </button>
         </div>
       </div>
+
+      {/* High Quality (LaMa) info hint */}
+      {model === 'lama' && (
+        <div
+          className="flex shrink-0 items-center justify-center gap-2 border-b px-4 py-1.5 text-center text-[11px]"
+          style={{
+            backgroundColor: 'var(--wm-accent-soft)',
+            borderColor: 'rgba(45, 212, 191, 0.25)',
+            color: '#ccfbf1',
+          }}
+        >
+          <SparkleIcon className="h-3.5 w-3.5 shrink-0 text-[var(--wm-accent)]" />
+          <span>
+            High Quality (LaMa) is larger on first download (~208 MB, cached locally) and gives
+            sharper results on complex textures.
+          </span>
+        </div>
+      )}
 
       {/* Inline error banner */}
       {error && (

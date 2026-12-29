@@ -118,3 +118,115 @@ export function getMaxBrushSize(width: number, height: number): number {
   const maxDim = Math.max(width, height)
   return Math.max(120, Math.min(400, Math.round(maxDim * 0.16)))
 }
+
+export interface LoadedVideo {
+  file: File
+  name: string
+  mimeType: string
+  width: number
+  height: number
+  durationSec: number
+  sizeBytes: number
+  previewUrl: string
+}
+
+export const VIDEO_ACCEPT_ATTRIBUTE = 'video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov'
+
+const ALLOWED_VIDEO_EXTENSIONS = ['.mp4', '.m4v', '.webm', '.mov']
+const ALLOWED_VIDEO_MIMES = new Set([
+  'video/mp4',
+  'video/webm',
+  'video/quicktime',
+  'video/x-m4v',
+])
+
+export function formatVideoTime(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds < 0) return '0:00.0'
+  const totalTenths = Math.floor(seconds * 10)
+  const tenths = totalTenths % 10
+  const totalSeconds = Math.floor(totalTenths / 10)
+  const secs = totalSeconds % 60
+  const mins = Math.floor(totalSeconds / 60) % 60
+  const hrs = Math.floor(totalSeconds / 3600)
+  if (hrs > 0) {
+    return `${hrs}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${tenths}`
+  }
+  return `${mins}:${String(secs).padStart(2, '0')}.${tenths}`
+}
+
+export function buildCleanVideoFilename(originalName: string, outputMimeType: string): string {
+  const trimmed = originalName.trim() || 'video'
+  const lastDot = trimmed.lastIndexOf('.')
+  const stem = lastDot > 0 ? trimmed.slice(0, lastDot) : trimmed
+  const ext = outputMimeType === 'video/x-matroska' ? '.mkv' : '.mp4'
+  return `${stem}-clean${ext}`
+}
+
+export function isSupportedVideoFile(file: File): boolean {
+  if (ALLOWED_VIDEO_MIMES.has(file.type)) return true
+  const lower = file.name.toLowerCase()
+  return ALLOWED_VIDEO_EXTENSIONS.some((ext) => lower.endsWith(ext))
+}
+
+export async function loadValidatedVideo(file: File): Promise<LoadedVideo> {
+  if (!isSupportedVideoFile(file)) {
+    throw new Error('Unsupported video format. Please choose an MP4, WebM, or MOV file.')
+  }
+
+  const previewUrl = URL.createObjectURL(file)
+  try {
+    const metadata = await new Promise<{ width: number; height: number; durationSec: number }>(
+      (resolve, reject) => {
+        const video = document.createElement('video')
+        video.preload = 'metadata'
+        video.muted = true
+        video.playsInline = true
+
+        const timeout = window.setTimeout(() => {
+          cleanup()
+          reject(new Error('Timed out reading video metadata. The file may be unsupported.'))
+        }, 12000)
+
+        const cleanup = () => {
+          window.clearTimeout(timeout)
+          video.removeAttribute('src')
+          video.load()
+        }
+
+        video.onloadedmetadata = () => {
+          const width = video.videoWidth
+          const height = video.videoHeight
+          const durationSec = Number.isFinite(video.duration) ? video.duration : 0
+          cleanup()
+          if (width <= 0 || height <= 0) {
+            reject(new Error('Could not determine video dimensions. Try another MP4, WebM, or MOV file.'))
+            return
+          }
+          resolve({ width, height, durationSec })
+        }
+
+        video.onerror = () => {
+          cleanup()
+          reject(new Error('Could not decode this video in your browser. Try MP4 (H.264), WebM, or MOV.'))
+        }
+
+        video.src = previewUrl
+      },
+    )
+
+    return {
+      file,
+      name: file.name,
+      mimeType: file.type || 'video/mp4',
+      width: metadata.width,
+      height: metadata.height,
+      durationSec: metadata.durationSec,
+      sizeBytes: file.size,
+      previewUrl,
+    }
+  } catch (error) {
+    URL.revokeObjectURL(previewUrl)
+    throw error
+  }
+}
+

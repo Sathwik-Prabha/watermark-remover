@@ -6,14 +6,41 @@ import { SpinnerIcon } from './Icons'
 interface ProcessingOverlayProps {
   update: ProgressUpdate
   elapsedMs: number
+  mode?: 'image' | 'video'
+  imageModel?: 'migan' | 'lama'
 }
 
-export function ProcessingOverlay({ update, elapsedMs }: ProcessingOverlayProps) {
+export function ProcessingOverlay({
+  update,
+  elapsedMs,
+  mode = 'image',
+  imageModel = 'migan',
+}: ProcessingOverlayProps) {
   const labelId = useId()
   const clamped = Math.max(0, Math.min(1, Number.isFinite(update.progress) ? update.progress : 0))
   const percent = Math.round(clamped * 100)
   const isDownloading = update.status === 'loading-model'
   const isIndeterminate = clamped <= 0.01
+
+  let title = 'Removing Watermark'
+  let subtitle = 'Running neural inpainting locally'
+
+  if (mode === 'video') {
+    title = isDownloading ? 'Loading FFmpeg Engine' : 'Removing Video Watermark'
+    subtitle = isDownloading
+      ? 'Initializing single-threaded FFmpeg WASM in your browser'
+      : 'Filtering selected regions and encoding H.264 output locally'
+  } else if (imageModel === 'lama') {
+    title = isDownloading ? 'Preparing LaMa Model' : 'Removing Watermark'
+    subtitle = isDownloading
+      ? 'First-time ~208 MB download is cached locally for future runs'
+      : 'Running high-quality LaMa inpainting locally'
+  } else {
+    title = isDownloading ? 'Preparing MI-GAN v2 Model' : 'Removing Watermark'
+    subtitle = isDownloading
+      ? 'First-time download is cached for future runs'
+      : 'Running fast MI-GAN inpainting locally'
+  }
 
   return (
     <div
@@ -47,13 +74,9 @@ export function ProcessingOverlay({ update, elapsedMs }: ProcessingOverlayProps)
             </div>
             <div>
               <h2 id={labelId} className="text-sm font-semibold text-[var(--wm-text)]">
-                {isDownloading ? 'Preparing MI-GAN v2 Model' : 'Removing Watermark'}
+                {title}
               </h2>
-              <p className="mt-0.5 text-xs text-[var(--wm-text-muted)]">
-                {isDownloading
-                  ? 'First-time download is cached for future runs'
-                  : 'Running neural inpainting locally'}
-              </p>
+              <p className="mt-0.5 text-xs text-[var(--wm-text-muted)]">{subtitle}</p>
             </div>
           </div>
 
@@ -74,7 +97,12 @@ export function ProcessingOverlay({ update, elapsedMs }: ProcessingOverlayProps)
 
         <div className="mt-3 flex items-center justify-between gap-3 text-xs">
           <span role="status" aria-live="polite" className="truncate text-[var(--wm-text-muted)]">
-            {update.message || (isDownloading ? 'Loading model…' : 'Processing image…')}
+            {update.message ||
+              (isDownloading
+                ? mode === 'video'
+                  ? 'Loading FFmpeg…'
+                  : 'Loading model…'
+                : 'Processing…')}
           </span>
           <span className="shrink-0 tabular-nums text-[var(--wm-text-dim)]">
             {formatDurationMs(elapsedMs)}
