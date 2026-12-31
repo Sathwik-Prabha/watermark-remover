@@ -3,7 +3,7 @@ import type { ImageModel, WorkerCommand, WorkerRequest, WorkerResponse } from '.
 
 const DEFAULT_MODEL_URL =
   'https://huggingface.co/andraniksargsyan/migan/resolve/main/migan_pipeline_v2.onnx'
-const DEFAULT_LAMA_URL = 'https://huggingface.co/Carve/LaMa-ONNX/resolve/main/lama.onnx'
+const DEFAULT_LAMA_URL = 'https://huggingface.co/Carve/LaMa-ONNX/resolve/main/lama_fp32.onnx'
 
 type OnProgress = (update: ProgressUpdate) => void
 type WorkerCompletion = Extract<WorkerResponse, { kind: 'initialized' | 'result' }>

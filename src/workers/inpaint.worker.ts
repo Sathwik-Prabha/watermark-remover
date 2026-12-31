@@ -13,8 +13,10 @@ ort.env.wasm.wasmPaths = {
   wasm: new URL(wasmBinaryUrl, scope.location.origin).href,
 }
 
-const MODEL_CACHE = 'watermark-remover-models-v1'
+const modelCaches = { migan: 'watermark-remover-models-v1', lama: 'watermark-remover-lama-v2' }
 const modelNames = { migan: 'MI-GAN v2', lama: 'LaMa' }
+const DOWNLOAD_START = 0.15
+const DOWNLOAD_END = 0.85
 type Report = (status: ProgressUpdate['status'], progress: number, message: string) => void
 
 interface ModelSession {
@@ -31,16 +33,62 @@ function reply(message: WorkerResponse) {
 
 async function loadModel(model: ImageModel, modelUrl: string, report: Report) {
   report('loading-model', 0.05, 'Checking the browser model cache')
-  const cache = await scope.caches?.open(MODEL_CACHE).catch(() => undefined)
+  const cache = await scope.caches?.open(modelCaches[model]).catch(() => undefined)
   const cached = await cache?.match(modelUrl).catch(() => undefined)
   if (cached) return { bytes: await cached.arrayBuffer(), cache: undefined }
 
-  report('loading-model', 0.15, `Downloading ${modelNames[model]}`)
+  const name = modelNames[model]
+  report('loading-model', DOWNLOAD_START, `Downloading ${name}`)
   const response = await fetch(modelUrl, { credentials: 'omit' }).catch(() => {
-    throw new Error(`Could not download ${modelNames[model]}. Check the model URL and its CORS settings.`)
+    throw new Error(`Could not download ${name}. Check the model URL and its CORS settings.`)
   })
-  if (!response.ok) throw new Error(`${modelNames[model]} download failed (HTTP ${response.status}).`)
-  return { bytes: await response.arrayBuffer(), cache }
+  if (!response.ok) throw new Error(`${name} download failed (HTTP ${response.status}).`)
+  return { bytes: await readModelDownload(response, name, report), cache }
+}
+
+async function readModelDownload(response: Response, name: string, report: Report) {
+  const reader = response.body?.getReader()
+  if (!reader) return response.arrayBuffer()
+
+  const length = Number(response.headers.get('Content-Length'))
+  const encoding = response.headers.get('Content-Encoding')
+  const total = Number.isSafeInteger(length) && length > 0 && (!encoding || encoding === 'identity')
+    ? length : 0
+  const chunks: Uint8Array[] = []
+  let received = 0
+  let progress = DOWNLOAD_START
+  let lastUpdate = -Infinity
+  const megabytes = (bytes: number) => (bytes / 1_000_000).toFixed(1)
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      chunks.push(value)
+      received += value.byteLength
+
+      const now = performance.now()
+      if (now - lastUpdate < 100) continue
+      lastUpdate = now
+
+      // Encoded transfer sizes and decoded body sizes can differ.
+      const knownSize = total > 0 && received <= total
+      if (knownSize) progress = DOWNLOAD_START + (DOWNLOAD_END - DOWNLOAD_START) * (received / total)
+      const size = knownSize ? `${megabytes(received)} / ${megabytes(total)}` : megabytes(received)
+      report('loading-model', progress, `Downloading ${name} (${size} MB)`)
+    }
+  } finally {
+    reader.releaseLock()
+  }
+
+  const bytes = new Uint8Array(received)
+  let offset = 0
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  report('loading-model', DOWNLOAD_END, `Downloaded ${name} (${megabytes(received)} MB)`)
+  return bytes.buffer
 }
 
 async function getSession(model: ImageModel, modelUrl: string, report: Report) {
@@ -51,13 +99,13 @@ async function getSession(model: ImageModel, modelUrl: string, report: Report) {
   let session: ort.InferenceSession | undefined
   let provider: ModelSession['provider'] = 'wasm'
 
-  report('loading-model', 0.65, 'Starting ONNX Runtime')
+  report('loading-model', DOWNLOAD_END, 'Starting ONNX Runtime')
   if ('gpu' in scope.navigator) {
     try {
       session = await ort.InferenceSession.create(bytes, { executionProviders: ['webgpu'] })
       provider = 'webgpu'
     } catch {
-      report('loading-model', 0.75, 'WebGPU unavailable, switching to WebAssembly')
+      report('loading-model', 0.88, 'WebGPU unavailable, switching to WebAssembly')
     }
   }
   session ??= await ort.InferenceSession.create(bytes, { executionProviders: ['wasm'] })
@@ -75,13 +123,13 @@ async function infer(
   report: Report,
 ) {
   const active = await getSession(model, modelUrl, report)
-  report('processing', 0.75, 'Inpainting the selected area')
+  report('processing', 0.9, 'Inpainting the selected area')
   try {
     return await predict(active.session)
   } catch (error) {
     if (active.provider !== 'webgpu') throw error
 
-    report('processing', 0.75, 'WebGPU inference failed, switching to WebAssembly')
+    report('processing', 0.9, 'WebGPU inference failed, switching to WebAssembly')
     sessions.delete(model)
     await active.session.release().catch(() => undefined)
     active.session = await ort.InferenceSession.create(active.bytes, { executionProviders: ['wasm'] })
@@ -187,7 +235,7 @@ async function inpaint(
 
   try {
     const prediction = await infer(model, modelUrl, feeds, report)
-    report('processing', 0.9, 'Compositing at original resolution')
+    report('processing', 0.96, 'Compositing at original resolution')
     composite(original, prediction, selection, request.featherPx, crop, canvas)
     context.putImageData(original, x, y)
   } finally {
