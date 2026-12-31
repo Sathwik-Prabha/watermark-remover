@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { inpaintEngine } from './engine/inpaintEngine'
 import { videoEngine } from './engine/videoEngine'
-import type { EngineStatus, ProgressUpdate, VideoBox } from './types/engine'
+import type { EngineStatus, ProgressUpdate, VideoBox, VideoRemovalMethod } from './types/engine'
 import { Header } from './components/Header'
 import type { AppMode } from './components/Header'
 import { MaskEditor } from './components/MaskEditor'
@@ -55,6 +55,7 @@ export default function App() {
   const [videoResult, setVideoResult] = useState<CompletedVideoResult | null>(null)
   const [isDecodingVideo, setIsDecodingVideo] = useState(false)
   const [videoError, setVideoError] = useState<string | null>(null)
+  const [activeVideoMethod, setActiveVideoMethod] = useState<VideoRemovalMethod>('ai-migan')
   const [ffmpegReady, setFfmpegReady] = useState(false)
 
   // Shared processing progress state
@@ -226,15 +227,26 @@ export default function App() {
   )
 
   const handleRemoveVideoWatermark = useCallback(
-    async (boxes: VideoBox[], startTimeSec?: number, endTimeSec?: number) => {
+    async (
+      boxes: VideoBox[],
+      method: VideoRemovalMethod,
+      startTimeSec?: number,
+      endTimeSec?: number,
+    ) => {
       if (!video) return
       setVideoError(null)
+      setActiveVideoMethod(method)
       setProcessingMode('video')
       setEngineStatus('loading-model')
       setProgress({
         status: 'loading-model',
         progress: 0.02,
-        message: 'Loading FFmpeg…',
+        message:
+          method === 'ai-lama'
+            ? 'Loading FFmpeg & preparing AI Ultra (LaMa)…'
+            : method === 'ai-migan'
+              ? 'Loading FFmpeg & preparing AI Clean (MI-GAN)…'
+              : 'Loading FFmpeg…',
       })
       startTimer()
 
@@ -245,6 +257,7 @@ export default function App() {
             boxes,
             startTimeSec,
             endTimeSec,
+            method,
           },
           (update) => {
             setProgress(update)
@@ -423,6 +436,7 @@ export default function App() {
           elapsedMs={elapsedMs}
           mode={processingMode}
           imageModel={activeImageModel}
+          videoMethod={activeVideoMethod}
         />
       )}
     </div>

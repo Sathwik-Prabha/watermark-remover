@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react'
-import type { VideoBox } from '../types/engine'
+import type { VideoBox, VideoRemovalMethod } from '../types/engine'
 import { formatBytes, formatDimensions, formatVideoTime } from '../ui/format'
 import type { LoadedVideo } from '../ui/format'
 import {
@@ -52,9 +52,36 @@ interface VideoBoxEditorProps {
   isBusy: boolean
   error: string | null
   onDismissError: () => void
-  onSubmit: (boxes: VideoBox[], startTimeSec?: number, endTimeSec?: number) => void
+  onSubmit: (
+    boxes: VideoBox[],
+    method: VideoRemovalMethod,
+    startTimeSec?: number,
+    endTimeSec?: number,
+  ) => void
   isActive?: boolean
 }
+
+const VIDEO_METHODS: readonly {
+  id: VideoRemovalMethod
+  label: string
+  hint: string
+}[] = [
+  {
+    id: 'ai-migan',
+    label: 'AI Clean (MI-GAN)',
+    hint: 'AI frame-by-frame reconstruction · best balance of speed & quality',
+  },
+  {
+    id: 'ai-lama',
+    label: 'AI Ultra (LaMa)',
+    hint: 'Highest AI quality per frame · slower on long clips (~208 MB first download)',
+  },
+  {
+    id: 'delogo',
+    label: 'Fast Blur (delogo)',
+    hint: 'Instant FFmpeg blur · best only for flat/solid backgrounds',
+  },
+]
 
 const HANDLES: { id: ResizeHandle; style: CSSProperties; cursor: string }[] = [
   { id: 'nw', style: { left: 0, top: 0 }, cursor: 'nwse-resize' },
@@ -112,6 +139,7 @@ export function VideoBoxEditor({
     width: Math.min(video.width, 960),
     height: Math.min(video.height, 540),
   })
+  const [method, setMethod] = useState<VideoRemovalMethod>('ai-migan')
   const [boxes, setBoxes] = useState<EditableVideoBox[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [draftBox, setDraftBox] = useState<VideoBox | null>(null)
@@ -422,9 +450,10 @@ export function VideoBoxEditor({
       width: Math.round(width),
       height: Math.round(height),
     }))
-    onSubmit(payload, startTimeSec, endTimeSec)
-  }, [isBusy, boxes, startInput, endInput, duration, onSubmit])
+    onSubmit(payload, method, startTimeSec, endTimeSec)
+  }, [isBusy, boxes, method, startInput, endInput, duration, onSubmit])
 
+  const activeMethodMeta = VIDEO_METHODS.find((m) => m.id === method) ?? VIDEO_METHODS[0]
   const combinedError = error ?? localError
   const parsedStart = parseOptionalSeconds(startInput)
   const parsedEnd = parseOptionalSeconds(endInput)
@@ -451,9 +480,9 @@ export function VideoBoxEditor({
           borderColor: 'var(--wm-border)',
         }}
       >
-        <div className="flex min-w-0 items-center gap-2.5">
+        <div className="flex min-w-0 items-center gap-2">
           <span
-            className="max-w-[180px] truncate text-xs font-medium text-[var(--wm-text)] sm:max-w-[260px]"
+            className="max-w-[140px] truncate text-xs font-medium text-[var(--wm-text)] sm:max-w-[190px] xl:max-w-[240px]"
             title={video.name}
           >
             {video.name}
@@ -470,9 +499,55 @@ export function VideoBoxEditor({
           <span className="text-[11px] tabular-nums text-[var(--wm-text-muted)]">
             {formatVideoTime(duration)}
           </span>
-          <span className="hidden text-[11px] tabular-nums text-[var(--wm-text-dim)] sm:inline">
+          <span className="hidden text-[11px] tabular-nums text-[var(--wm-text-dim)] xl:inline">
             {formatBytes(video.sizeBytes)}
           </span>
+        </div>
+
+        {/* 3-option Video Removal Method selector */}
+        <div
+          className="flex flex-wrap items-center gap-0.5 rounded-lg border p-0.5"
+          style={{
+            backgroundColor: 'var(--wm-bg-subtle)',
+            borderColor: 'var(--wm-border)',
+          }}
+          role="radiogroup"
+          aria-label="Video watermark removal method"
+        >
+          {VIDEO_METHODS.map((opt) => {
+            const active = method === opt.id
+            const isAI = opt.id !== 'delogo'
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                disabled={isBusy}
+                onClick={() => setMethod(opt.id)}
+                className="wm-btn h-7 rounded-md px-2.5 text-[11px]"
+                style={{
+                  backgroundColor: active
+                    ? isAI
+                      ? 'var(--wm-accent-soft)'
+                      : 'var(--wm-surface-active)'
+                    : 'transparent',
+                  color: active
+                    ? isAI
+                      ? '#99f6e4'
+                      : 'var(--wm-text)'
+                    : 'var(--wm-text-muted)',
+                  borderColor: active
+                    ? isAI
+                      ? 'rgba(45, 212, 191, 0.42)'
+                      : 'var(--wm-border-ui)'
+                    : 'transparent',
+                }}
+              >
+                {opt.label}
+              </button>
+            )
+          })}
         </div>
 
         {/* Active box chips summary */}
@@ -491,6 +566,21 @@ export function VideoBoxEditor({
             </span>
           </span>
         </div>
+      </div>
+
+      {/* Compact inline method hint */}
+      <div
+        className="flex shrink-0 items-center justify-center gap-2 border-b px-4 py-1 text-center text-[11px]"
+        style={{
+          backgroundColor: method === 'ai-lama' ? 'var(--wm-accent-soft)' : 'var(--wm-bg-subtle)',
+          borderColor: method === 'ai-lama' ? 'rgba(45, 212, 191, 0.25)' : 'var(--wm-border)',
+          color: method === 'ai-lama' ? '#ccfbf1' : 'var(--wm-text-muted)',
+        }}
+      >
+        {method !== 'delogo' && (
+          <SparkleIcon className="h-3 w-3 shrink-0 text-[var(--wm-accent)]" />
+        )}
+        <span>{activeMethodMeta.hint}</span>
       </div>
 
       {/* Inline error banner */}
