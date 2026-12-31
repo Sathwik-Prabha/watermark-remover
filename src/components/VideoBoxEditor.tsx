@@ -568,9 +568,9 @@ export function VideoBoxEditor({
         </div>
       </div>
 
-      {/* Compact inline method hint */}
+      {/* Compact inline method & draw hint (kept above video so bottom corners stay clear) */}
       <div
-        className="flex shrink-0 items-center justify-center gap-2 border-b px-4 py-1 text-center text-[11px]"
+        className="flex shrink-0 flex-wrap items-center justify-center gap-x-2.5 gap-y-0.5 border-b px-4 py-1 text-center text-[11px]"
         style={{
           backgroundColor: method === 'ai-lama' ? 'var(--wm-accent-soft)' : 'var(--wm-bg-subtle)',
           borderColor: method === 'ai-lama' ? 'rgba(45, 212, 191, 0.25)' : 'var(--wm-border)',
@@ -581,6 +581,16 @@ export function VideoBoxEditor({
           <SparkleIcon className="h-3 w-3 shrink-0 text-[var(--wm-accent)]" />
         )}
         <span>{activeMethodMeta.hint}</span>
+        {boxes.length === 0 && !draftBox && (
+          <>
+            <span aria-hidden="true" className="opacity-45">
+              ·
+            </span>
+            <span className="font-medium text-[var(--wm-text)]">
+              Pause on a watermark frame and drag to draw a box
+            </span>
+          </>
+        )}
       </div>
 
       {/* Inline error banner */}
@@ -656,6 +666,41 @@ export function VideoBoxEditor({
           >
             {boxes.map((box, index) => {
               const isSelected = box.id === selectedId
+              const scaleX = frameSize.width / Math.max(1, video.width)
+              const scaleY = frameSize.height / Math.max(1, video.height)
+              const dispX = box.x * scaleX
+              const dispY = box.y * scaleY
+              const dispW = box.width * scaleX
+              const dispH = box.height * scaleY
+              const dispBottom = dispY + dispH
+
+              // Flip badge inside/below/right so dimensions & delete button are never clipped.
+              const nearRightEdge = frameSize.width - dispX < 116 && dispX + dispW >= 116
+              const nearTopEdge = dispY < 28
+              const roomBelow = frameSize.height - dispBottom >= 26
+
+              const badgePosition: CSSProperties = nearTopEdge
+                ? roomBelow
+                  ? { top: 'calc(100% + 4px)' }
+                  : { top: '4px' }
+                : { bottom: 'calc(100% + 4px)' }
+
+              if (nearRightEdge) {
+                badgePosition.right = 0
+              } else {
+                badgePosition.left = 0
+              }
+
+              // Adapt resize handles for small selections so they never cover the watermark.
+              const isSmallBox = dispW < 60 || dispH < 60
+              const visibleHandles = isSmallBox
+                ? HANDLES.filter(
+                    (h) =>
+                      h.id === 'nw' || h.id === 'ne' || h.id === 'se' || h.id === 'sw',
+                  )
+                : HANDLES
+              const dotSizePx = isSmallBox ? 6 : 8
+
               return (
                 <div
                   key={box.id}
@@ -674,18 +719,20 @@ export function VideoBoxEditor({
                     cursor: isBusy ? 'default' : 'move',
                   }}
                 >
-                  {/* Box number + inline delete button */}
+                  {/* Box number + dimensions + inline delete button */}
                   <div
-                    className="pointer-events-auto absolute -top-6 left-0 flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold whitespace-nowrap shadow"
+                    className="pointer-events-auto absolute z-10 flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold whitespace-nowrap shadow"
                     style={{
-                      backgroundColor: isSelected ? '#dc2626' : 'rgba(15, 19, 26, 0.9)',
+                      ...badgePosition,
+                      maxWidth: `${Math.max(88, frameSize.width - 8)}px`,
+                      backgroundColor: isSelected ? '#dc2626' : 'rgba(15, 19, 26, 0.92)',
                       color: '#fef2f2',
-                      border: '1px solid rgba(248, 113, 113, 0.5)',
+                      border: '1px solid rgba(248, 113, 113, 0.55)',
                     }}
                     onPointerDown={(e) => e.stopPropagation()}
                   >
                     <span>#{index + 1}</span>
-                    <span className="tabular-nums opacity-80">
+                    <span className="tabular-nums opacity-85">
                       {Math.round(box.width)}×{Math.round(box.height)}
                     </span>
                     <button
@@ -694,23 +741,36 @@ export function VideoBoxEditor({
                         e.stopPropagation()
                         deleteBox(box.id)
                       }}
-                      className="ml-0.5 inline-flex h-3.5 w-3.5 cursor-pointer items-center justify-center rounded-sm hover:bg-white/20"
+                      className="ml-0.5 inline-flex h-3.5 w-3.5 shrink-0 cursor-pointer items-center justify-center rounded-sm hover:bg-white/20"
                       aria-label={`Delete box ${index + 1}`}
                     >
                       <XIcon className="h-2.5 w-2.5" />
                     </button>
                   </div>
 
-                  {/* 8 resize handles for selected box */}
+                  {/* Resize handles (compact 6px corner-only on small boxes <60px, 8px full set otherwise) */}
                   {isSelected &&
-                    HANDLES.map((handle) => (
+                    visibleHandles.map((handle) => (
                       <div
                         key={handle.id}
                         onPointerDown={(e) => startResize(e, box, handle.id)}
-                        className="absolute h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-[#0b0d10] bg-white shadow"
-                        style={{ ...handle.style, cursor: handle.cursor }}
+                        className="absolute z-20 flex -translate-x-1/2 -translate-y-1/2 items-center justify-center"
+                        style={{
+                          ...handle.style,
+                          width: `${isSmallBox ? 10 : 12}px`,
+                          height: `${isSmallBox ? 10 : 12}px`,
+                          cursor: handle.cursor,
+                        }}
                         aria-hidden="true"
-                      />
+                      >
+                        <span
+                          className="block rounded-full border border-[#0b0d10] bg-white shadow"
+                          style={{
+                            width: `${dotSizePx}px`,
+                            height: `${dotSizePx}px`,
+                          }}
+                        />
+                      </div>
                     ))}
                 </div>
               )
@@ -731,20 +791,6 @@ export function VideoBoxEditor({
               />
             )}
           </div>
-
-          {boxes.length === 0 && !draftBox && (
-            <div
-              className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border px-3 py-1 text-[11px] font-medium whitespace-nowrap shadow-lg"
-              style={{
-                backgroundColor: 'rgba(11, 13, 16, 0.88)',
-                borderColor: 'var(--wm-border-strong)',
-                color: 'var(--wm-text-muted)',
-                backdropFilter: 'blur(6px)',
-              }}
-            >
-              Pause on a watermark frame and drag to draw a box
-            </div>
-          )}
         </div>
       </div>
 
