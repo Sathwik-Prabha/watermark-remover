@@ -15,6 +15,7 @@ ort.env.wasm.wasmPaths = {
 
 const modelCaches = { migan: 'watermark-remover-models-v1', lama: 'watermark-remover-lama-v2' }
 const modelNames = { migan: 'MI-GAN v2', lama: 'LaMa' }
+const backendNames = { webgpu: 'WebGPU', wasm: 'WASM' }
 const DOWNLOAD_START = 0.15
 const DOWNLOAD_END = 0.85
 type Report = (status: ProgressUpdate['status'], progress: number, message: string) => void
@@ -100,19 +101,23 @@ async function getSession(model: ImageModel, modelUrl: string, report: Report) {
   let provider: ModelSession['provider'] = 'wasm'
 
   report('loading-model', DOWNLOAD_END, 'Starting ONNX Runtime')
-  if ('gpu' in scope.navigator) {
+  if (typeof navigator !== 'undefined' && 'gpu' in navigator) {
     try {
-      session = await ort.InferenceSession.create(bytes, { executionProviders: ['webgpu'] })
-      provider = 'webgpu'
+      session = await ort.InferenceSession.create(bytes, { executionProviders: ['webgpu', 'wasm'] })
+      // ORT can silently drop WebGPU when it cannot initialize an adapter.
+      if (await ort.env.webgpu.device) provider = 'webgpu'
     } catch {
-      report('loading-model', 0.88, 'WebGPU unavailable, switching to WebAssembly')
+      await session?.release().catch(() => undefined)
+      session = undefined
     }
+    if (provider === 'wasm') report('loading-model', 0.88, 'WebGPU unavailable, switching to WASM')
   }
   session ??= await ort.InferenceSession.create(bytes, { executionProviders: ['wasm'] })
   const active = { bytes, session, provider }
   sessions.set(model, active)
   // Cache only after the bytes are accepted by ONNX Runtime.
   await cache?.put(modelUrl, new Response(bytes)).catch(() => undefined)
+  report('loading-model', 0.89, `${modelNames[model]} ready (${backendNames[provider]})`)
   return active
 }
 
@@ -123,18 +128,19 @@ async function infer(
   report: Report,
 ) {
   const active = await getSession(model, modelUrl, report)
-  report('processing', 0.9, 'Inpainting the selected area')
+  report('processing', 0.9, `Running ${modelNames[model]} (${backendNames[active.provider]})`)
   try {
     return await predict(active.session)
   } catch (error) {
     if (active.provider !== 'webgpu') throw error
 
-    report('processing', 0.9, 'WebGPU inference failed, switching to WebAssembly')
+    report('processing', 0.9, 'WebGPU inference failed, switching to WASM')
     sessions.delete(model)
     await active.session.release().catch(() => undefined)
     active.session = await ort.InferenceSession.create(active.bytes, { executionProviders: ['wasm'] })
     active.provider = 'wasm'
     sessions.set(model, active)
+    report('processing', 0.9, `Running ${modelNames[model]} (WASM)`)
     return predict(active.session)
   }
 
@@ -151,19 +157,20 @@ async function infer(
 function createFeeds(model: ImageModel, rgb: Uint8Array, known: Uint8Array) {
   const rgbShape = [1, 3, MODEL_SIZE, MODEL_SIZE]
   const maskShape = [1, 1, MODEL_SIZE, MODEL_SIZE]
-  if (model === 'lama') {
-    const mask = Float32Array.from(known, (value) => value === 0 ? 1 : 0)
-    // Zero all three planes where LaMa should inpaint. This is idempotent for
-    // exports that also multiply by (1 - mask) inside the graph.
-    const image = Float32Array.from(rgb, (value, i) => mask[i % mask.length] ? 0 : value / 255)
-    return {
-      image: new ort.Tensor('float32', image, rgbShape),
-      mask: new ort.Tensor('float32', mask, maskShape),
-    }
-  }
-  return {
-    image: new ort.Tensor('uint8', rgb, rgbShape),
-    mask: new ort.Tensor('uint8', known, maskShape),
+  const lamaMask = model === 'lama' ? Float32Array.from(known, (value) => value === 0 ? 1 : 0) : undefined
+  // Zero all three planes where LaMa should inpaint. This is idempotent for
+  // exports that also multiply by (1 - mask) inside the graph.
+  const image = lamaMask
+    ? new ort.Tensor('float32', Float32Array.from(rgb, (value, i) => lamaMask[i % lamaMask.length] ? 0 : value / 255), rgbShape)
+    : new ort.Tensor('uint8', rgb, rgbShape)
+  try {
+    const mask = lamaMask
+      ? new ort.Tensor('float32', lamaMask, maskShape)
+      : new ort.Tensor('uint8', known, maskShape)
+    return { image, mask }
+  } catch (error) {
+    image.dispose()
+    throw error
   }
 }
 
@@ -257,8 +264,8 @@ async function handle(request: WorkerRequest) {
 
   try {
     if (request.kind === 'init') {
-      await getSession(model, modelUrl, report)
-      report('idle', 1, 'Inpainting model ready')
+      const { provider } = await getSession(model, modelUrl, report)
+      report('idle', 1, `${modelNames[model]} ready (${backendNames[provider]})`)
       reply({ id, kind: 'initialized' })
     } else {
       const result = await inpaint(request, model, modelUrl, report)
