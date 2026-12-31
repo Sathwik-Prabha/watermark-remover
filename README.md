@@ -26,6 +26,8 @@ Selections up to 512×512 use a native-resolution crop with surrounding context.
 
 ## Video removal
 
-Import `videoEngine` from `src/engine/videoEngine.ts`. Call `removeWatermark({ videoFile, boxes, startTimeSec, endTimeSec }, onProgress)`. Boxes use native encoded video pixel coordinates and are clamped to the interior so FFmpeg can sample surrounding pixels. Optional times control when the filters apply. The output keeps the full timeline and copies all audio streams. The engine returns H.264 in MP4 for compatible audio and H.264 in Matroska for other audio codecs. Odd dimensions are padded to even values for H.264.
+Import `videoEngine` from `src/engine/videoEngine.ts`. Call `removeWatermark({ videoFile, boxes, startTimeSec, endTimeSec, method }, onProgress)`. Boxes use native encoded video pixel coordinates. The default `ai-migan` and optional `ai-lama` methods clean frames in batches with 4px feathering. Choose `delogo` for the original FFmpeg filter. Optional times limit which frames are edited without slicing out a clip.
+
+AI output uses the probed frame rate as a constant rate, including the average rate of variable-rate sources. FFmpeg copies the original audio streams and stops the AI output at the shortest stream. The engine returns H.264 in MP4 for compatible audio and H.264 in Matroska for other audio codecs. Odd dimensions are padded to even values for H.264.
 
 Progress callbacks report values from 0 to 1. The single-threaded video engine works without cross-origin isolation. The production bundle keeps both large WASM binaries off the static host to fit size limits such as those on Cloudflare Pages. They default to versioned jsDelivr URLs. Set `VITE_ORT_WASM_URL` or `VITE_FFMPEG_WASM_URL` to serve the exact matching binary from another host.

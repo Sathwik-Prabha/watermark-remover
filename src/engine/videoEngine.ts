@@ -2,6 +2,7 @@ import { FFmpeg } from '@ffmpeg/ffmpeg'
 import { fetchFile } from '@ffmpeg/util'
 import coreUrl from '@ffmpeg/core?url'
 import type { ProgressUpdate, VideoBox, VideoRemoveRequest, VideoWatermarkEngine } from '../types/engine'
+import { H264_ARGS, clearAIFrames, prepareAIFrames } from './videoFrames'
 
 const WASM_URL = import.meta.env.VITE_FFMPEG_WASM_URL ||
   'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.13.0/dist/esm/ffmpeg-core.wasm'
@@ -14,11 +15,17 @@ interface ProbeStream {
   codec_name?: string
   width?: number
   height?: number
+  avg_frame_rate?: string
+  r_frame_rate?: string
+  time_base?: string
+  sample_aspect_ratio?: string
   disposition?: { attached_pic?: number }
+  side_data_list?: { rotation?: number }[]
 }
 
 interface ProbeResult {
   streams: ProbeStream[]
+  format?: { start_time?: string }
 }
 
 function buildFilter(request: VideoRemoveRequest, frameWidth: number, frameHeight: number) {
@@ -98,20 +105,28 @@ export const videoEngine: VideoWatermarkEngine = (() => {
         const started = performance.now()
         validate(request)
         await load(onProgress)
+        const useAI = request.method !== 'delogo'
         const input = 'input-video'
         const metadata = 'metadata.json'
         let output = 'output.mp4'
-        let lastProgress = 0.1
+        const encodeStart = useAI ? 0.87 : 0.1
+        const encodeMessage = useAI ? 'Assembling video and audio' : 'Encoding video'
+        let lastProgress = encodeStart
         const logs: string[] = []
         function onLog({ message }: { message: string }) {
           if (message.trim()) logs.push(message.trim())
           if (logs.length > 6) logs.shift()
         }
         function onEncode({ progress }: { progress: number }) {
-          const next = 0.1 + 0.86 * Math.max(0, Math.min(1, progress))
+          const next = encodeStart + (0.96 - encodeStart) * Math.max(0, Math.min(1, progress))
           if (!(next > lastProgress)) return
           lastProgress = next
-          onProgress?.({ status: 'processing', progress: next, message: 'Encoding video' })
+          onProgress?.({ status: 'processing', progress: next, message: encodeMessage })
+        }
+        async function run(args: string[], failure: string) {
+          logs.length = 0
+          const exit = await ffmpeg.exec(args)
+          if (exit !== 0) throw new Error(logs.join('\n') || `${failure} (exit ${exit})`)
         }
 
         ffmpeg.on('log', onLog)
@@ -119,7 +134,9 @@ export const videoEngine: VideoWatermarkEngine = (() => {
           onProgress?.({ status: 'processing', progress: 0.03, message: 'Reading the video' })
           await ffmpeg.writeFile(input, await fetchFile(request.videoFile))
           const probeExit = await ffmpeg.ffprobe([
-            '-v', 'error', '-show_entries', 'stream=codec_type,codec_name,width,height:stream_disposition=attached_pic',
+            '-v', 'error', '-show_entries',
+            'stream=codec_type,codec_name,width,height,avg_frame_rate,r_frame_rate,time_base,sample_aspect_ratio' +
+              ':stream_disposition=attached_pic:stream_side_data=rotation:format=start_time',
             '-of', 'json', '-o', metadata, input,
           ])
           if (probeExit !== 0) throw new Error(logs.join('\n') || 'FFmpeg could not read this video.')
@@ -128,26 +145,28 @@ export const videoEngine: VideoWatermarkEngine = (() => {
             stream.codec_type === 'video' && !stream.disposition?.attached_pic)
           const width = video?.width ?? 0
           const height = video?.height ?? 0
-          if (width < 3 || height < 3) throw new Error('The file has no video large enough to process.')
+          if (!video || width < 3 || height < 3) throw new Error('The file has no video large enough to process.')
 
           const audio = probe.streams.filter((stream) => stream.codec_type === 'audio')
           const mp4 = audio.every((stream) => MP4_AUDIO.has(stream.codec_name ?? ''))
           const mimeType = mp4 ? 'video/mp4' : 'video/x-matroska'
           output = mp4 ? 'output.mp4' : 'output.mkv'
 
-          logs.length = 0
-          onProgress?.({ status: 'processing', progress: lastProgress, message: 'Encoding video' })
+          const startTime = Number(probe.format?.start_time)
+          const args = useAI ? await prepareAIFrames(
+            ffmpeg, input, request, { ...video, width, height }, Number.isFinite(startTime) ? startTime : 0,
+            run, (update) => onProgress?.(update),
+          ) : [
+            '-noautorotate', '-i', input, '-map', '0:V:0', '-vf', buildFilter(request, width, height),
+            ...H264_ARGS, ...(audio.length ? ['-map', '0:a', '-c:a', 'copy'] : ['-an']),
+          ]
+          onProgress?.({ status: 'processing', progress: lastProgress, message: encodeMessage })
           ffmpeg.on('progress', onEncode)
-          const exit = await ffmpeg.exec([
-            '-v', 'error', '-stats', '-noautorotate', '-i', input,
-            '-map', '0:V:0',
-            '-vf', buildFilter(request, width, height),
-            '-c:v', 'libx264', '-crf', '18', '-preset', 'veryfast', '-pix_fmt', 'yuv420p',
-            ...(audio.length ? ['-map', '0:a', '-c:a', 'copy'] : ['-an']),
+          await run([
+            '-v', 'error', '-stats', ...args,
             ...(mp4 ? ['-movflags', '+faststart'] : []),
             output,
-          ])
-          if (exit !== 0) throw new Error(logs.join('\n') || `FFmpeg exited with code ${exit}.`)
+          ], 'FFmpeg could not write the output video.')
           onProgress?.({ status: 'processing', progress: 0.97, message: 'Preparing the download' })
           const data = await ffmpeg.readFile(output)
           if (typeof data === 'string' || !data.byteLength) throw new Error('FFmpeg produced no video data.')
@@ -161,6 +180,7 @@ export const videoEngine: VideoWatermarkEngine = (() => {
           ffmpeg.off('log', onLog)
           ffmpeg.off('progress', onEncode)
           await Promise.allSettled([input, metadata, output].map((file) => ffmpeg.deleteFile(file)))
+          if (useAI) await clearAIFrames(ffmpeg)
         }
       }, onProgress)
     },

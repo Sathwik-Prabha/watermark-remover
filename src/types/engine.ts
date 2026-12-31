@@ -33,11 +33,14 @@ export interface VideoBox {
   height: number
 }
 
+export type VideoRemovalMethod = 'ai-migan' | 'ai-lama' | 'delogo'
+
 export interface VideoRemoveRequest {
   videoFile: File | Blob
   boxes: VideoBox[]
   startTimeSec?: number
   endTimeSec?: number
+  method?: VideoRemovalMethod
 }
 
 export interface VideoRemoveResult {
