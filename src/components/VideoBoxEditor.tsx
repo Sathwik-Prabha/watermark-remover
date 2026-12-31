@@ -624,10 +624,10 @@ export function VideoBoxEditor({
       {/* Video frame stage with interactive box overlay */}
       <div
         ref={stageRef}
-        className="wm-stage relative flex min-h-[220px] flex-1 flex-col items-center justify-center overflow-hidden p-3 sm:p-4"
+        className="wm-stage relative flex min-h-[220px] w-full flex-1 items-center justify-center overflow-hidden p-3 sm:p-4"
       >
         <div
-          className="relative overflow-hidden rounded-lg bg-black shadow-2xl"
+          className="relative mx-auto shrink-0 overflow-hidden rounded-lg bg-black shadow-2xl"
           style={{
             width: `${frameSize.width}px`,
             height: `${frameSize.height}px`,
@@ -652,7 +652,7 @@ export function VideoBoxEditor({
             onEnded={() => setIsPlaying(false)}
           />
 
-          {/* Interactive overlay layer mapped 1:1 to exact video native dimensions */}
+          {/* Interactive overlay layer mapped 1:1 to exact video display pixels (never CSS-scaled) */}
           <div
             ref={overlayRef}
             className="absolute inset-0 touch-none select-none"
@@ -675,9 +675,9 @@ export function VideoBoxEditor({
               const dispBottom = dispY + dispH
 
               // Flip badge inside/below/right so dimensions & delete button are never clipped.
-              const nearRightEdge = frameSize.width - dispX < 116 && dispX + dispW >= 116
-              const nearTopEdge = dispY < 28
-              const roomBelow = frameSize.height - dispBottom >= 26
+              const nearRightEdge = frameSize.width - dispX < 112 && dispX + dispW >= 112
+              const nearTopEdge = dispY < 26
+              const roomBelow = frameSize.height - dispBottom >= 24
 
               const badgePosition: CSSProperties = nearTopEdge
                 ? roomBelow
@@ -691,7 +691,7 @@ export function VideoBoxEditor({
                 badgePosition.left = 0
               }
 
-              // Adapt resize handles for small selections so they never cover the watermark.
+              // Hide edge mid-handles on small boxes (<60px) so they never cover the watermark.
               const isSmallBox = dispW < 60 || dispH < 60
               const visibleHandles = isSmallBox
                 ? HANDLES.filter(
@@ -699,7 +699,6 @@ export function VideoBoxEditor({
                       h.id === 'nw' || h.id === 'ne' || h.id === 'se' || h.id === 'sw',
                   )
                 : HANDLES
-              const dotSizePx = isSmallBox ? 6 : 8
 
               return (
                 <div
@@ -712,22 +711,25 @@ export function VideoBoxEditor({
                     width: toPct(box.width, video.width),
                     height: toPct(box.height, video.height),
                     backgroundColor: isSelected
-                      ? 'rgba(239, 68, 68, 0.30)'
-                      : 'rgba(239, 68, 68, 0.22)',
-                    border: isSelected ? '2px solid #fca5a5' : '1.5px solid rgba(248, 113, 113, 0.9)',
-                    boxShadow: '0 0 0 1px rgba(0, 0, 0, 0.5)',
+                      ? 'rgba(239, 68, 68, 0.28)'
+                      : 'rgba(239, 68, 68, 0.20)',
+                    border: isSelected
+                      ? '1.5px solid #fca5a5'
+                      : '1.5px solid rgba(248, 113, 113, 0.85)',
+                    boxShadow: '0 0 0 1px rgba(0, 0, 0, 0.45)',
                     cursor: isBusy ? 'default' : 'move',
                   }}
                 >
-                  {/* Box number + dimensions + inline delete button */}
+                  {/* Compact screen-pixel badge (~20px tall) */}
                   <div
-                    className="pointer-events-auto absolute z-10 flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold whitespace-nowrap shadow"
+                    className="pointer-events-auto absolute z-10 inline-flex items-center gap-1.5 rounded px-1.5 py-0.5 text-[11px] leading-none font-medium whitespace-nowrap shadow"
                     style={{
                       ...badgePosition,
-                      maxWidth: `${Math.max(88, frameSize.width - 8)}px`,
+                      height: '20px',
+                      maxWidth: `${Math.max(84, frameSize.width - 8)}px`,
                       backgroundColor: isSelected ? '#dc2626' : 'rgba(15, 19, 26, 0.92)',
                       color: '#fef2f2',
-                      border: '1px solid rgba(248, 113, 113, 0.55)',
+                      border: '1px solid rgba(248, 113, 113, 0.5)',
                     }}
                     onPointerDown={(e) => e.stopPropagation()}
                   >
@@ -741,14 +743,14 @@ export function VideoBoxEditor({
                         e.stopPropagation()
                         deleteBox(box.id)
                       }}
-                      className="ml-0.5 inline-flex h-3.5 w-3.5 shrink-0 cursor-pointer items-center justify-center rounded-sm hover:bg-white/20"
+                      className="inline-flex h-3.5 w-3.5 shrink-0 cursor-pointer items-center justify-center rounded-sm hover:bg-white/20"
                       aria-label={`Delete box ${index + 1}`}
                     >
                       <XIcon className="h-2.5 w-2.5" />
                     </button>
                   </div>
 
-                  {/* Resize handles (compact 6px corner-only on small boxes <60px, 8px full set otherwise) */}
+                  {/* Tiny 5x5px visual handle dots (1px border) inside comfortable 12x12px hit targets */}
                   {isSelected &&
                     visibleHandles.map((handle) => (
                       <div
@@ -757,17 +759,18 @@ export function VideoBoxEditor({
                         className="absolute z-20 flex -translate-x-1/2 -translate-y-1/2 items-center justify-center"
                         style={{
                           ...handle.style,
-                          width: `${isSmallBox ? 10 : 12}px`,
-                          height: `${isSmallBox ? 10 : 12}px`,
+                          width: '12px',
+                          height: '12px',
                           cursor: handle.cursor,
                         }}
                         aria-hidden="true"
                       >
                         <span
-                          className="block rounded-full border border-[#0b0d10] bg-white shadow"
+                          className="block rounded-full bg-white shadow"
                           style={{
-                            width: `${dotSizePx}px`,
-                            height: `${dotSizePx}px`,
+                            width: '5px',
+                            height: '5px',
+                            border: '1px solid #0b0d10',
                           }}
                         />
                       </div>
