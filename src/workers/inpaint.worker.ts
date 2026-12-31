@@ -1,11 +1,16 @@
 import * as ort from 'onnxruntime-web/webgpu'
 import wasmModuleUrl from 'onnxruntime-web/ort-wasm-simd-threaded.asyncify.mjs?url'
-import type { ImageModel, WorkerInpaintRequest, WorkerRequest, WorkerResponse } from '../engine/workerProtocol'
-import type { InpaintResult, ProgressUpdate } from '../types/engine'
+import type {
+  ImageModel, InpaintBackend, WorkerInpaintRequest, WorkerInpaintResult, WorkerRequest, WorkerResponse,
+} from '../engine/workerProtocol'
+import type { ProgressUpdate } from '../types/engine'
 import { MODEL_SIZE, canvasContext, composite, getImageType, projectCrop, readMask } from './imagePixels'
 
 const scope = self as unknown as DedicatedWorkerGlobalScope
+const hasWebGpu = typeof navigator !== 'undefined' && 'gpu' in navigator
+if (hasWebGpu) ort.env.webgpu.powerPreference = 'high-performance'
 ort.env.wasm.numThreads = 1
+// The native /webgpu entry uses the Asyncify runtime. JSEP is paired with /all.
 const wasmBinaryUrl = import.meta.env.VITE_ORT_WASM_URL ||
   `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ort.env.versions.web}/dist/ort-wasm-simd-threaded.asyncify.wasm`
 ort.env.wasm.wasmPaths = {
@@ -15,7 +20,6 @@ ort.env.wasm.wasmPaths = {
 
 const modelCaches = { migan: 'watermark-remover-models-v1', lama: 'watermark-remover-lama-v2' }
 const modelNames = { migan: 'MI-GAN v2', lama: 'LaMa' }
-const backendNames = { webgpu: 'WebGPU', wasm: 'WASM' }
 const DOWNLOAD_START = 0.15
 const DOWNLOAD_END = 0.85
 type Report = (status: ProgressUpdate['status'], progress: number, message: string) => void
@@ -23,7 +27,7 @@ type Report = (status: ProgressUpdate['status'], progress: number, message: stri
 interface ModelSession {
   bytes: ArrayBuffer
   session: ort.InferenceSession
-  provider: 'webgpu' | 'wasm'
+  backend: InpaintBackend
 }
 
 const sessions = new Map<ImageModel, ModelSession>()
@@ -98,27 +102,45 @@ async function getSession(model: ImageModel, modelUrl: string, report: Report) {
 
   const { bytes, cache } = await loadModel(model, modelUrl, report)
   let session: ort.InferenceSession | undefined
-  let provider: ModelSession['provider'] = 'wasm'
+  let backend: InpaintBackend = 'WASM'
 
   report('loading-model', DOWNLOAD_END, 'Starting ONNX Runtime')
-  if (typeof navigator !== 'undefined' && 'gpu' in navigator) {
+  if (hasWebGpu) {
     try {
       session = await ort.InferenceSession.create(bytes, { executionProviders: ['webgpu', 'wasm'] })
-      // ORT can silently drop WebGPU when it cannot initialize an adapter.
-      if (await ort.env.webgpu.device) provider = 'webgpu'
-    } catch {
+      if (await ort.env.webgpu.device) {
+        backend = 'WebGPU'
+      } else {
+        // A mixed session can hide provider initialization errors. Ask for WebGPU
+        // alone to recover ORT's error while retaining the usable WASM session.
+        await logDroppedWebGpu(bytes)
+      }
+    } catch (err) {
+      console.warn('[inpaint] WebGPU fallback:', err)
       await session?.release().catch(() => undefined)
       session = undefined
     }
-    if (provider === 'wasm') report('loading-model', 0.88, 'WebGPU unavailable, switching to WASM')
+    if (backend === 'WASM') report('loading-model', 0.88, 'WebGPU unavailable, switching to WASM')
+  } else {
+    console.warn('[inpaint] WebGPU fallback:', 'navigator.gpu is unavailable in the worker.')
   }
   session ??= await ort.InferenceSession.create(bytes, { executionProviders: ['wasm'] })
-  const active = { bytes, session, provider }
+  const active = { bytes, session, backend }
   sessions.set(model, active)
   // Cache only after the bytes are accepted by ONNX Runtime.
   await cache?.put(modelUrl, new Response(bytes)).catch(() => undefined)
-  report('loading-model', 0.89, `${modelNames[model]} ready (${backendNames[provider]})`)
+  report('loading-model', 0.89, `${modelNames[model]} ready (${backend})`)
   return active
+}
+
+async function logDroppedWebGpu(bytes: ArrayBuffer) {
+  try {
+    const probe = await ort.InferenceSession.create(bytes, { executionProviders: ['webgpu'] })
+    await probe.release()
+    console.warn('[inpaint] WebGPU fallback:', 'ONNX Runtime did not expose a WebGPU device for the mixed session.')
+  } catch (err) {
+    console.warn('[inpaint] WebGPU fallback:', err)
+  }
 }
 
 async function infer(
@@ -128,21 +150,24 @@ async function infer(
   report: Report,
 ) {
   const active = await getSession(model, modelUrl, report)
-  report('processing', 0.9, `Running ${modelNames[model]} (${backendNames[active.provider]})`)
+  report('processing', 0.9, `Running ${modelNames[model]} (${active.backend})`)
+  let pixels: Uint8ClampedArray
   try {
-    return await predict(active.session)
-  } catch (error) {
-    if (active.provider !== 'webgpu') throw error
+    pixels = await predict(active.session)
+  } catch (err) {
+    if (active.backend !== 'WebGPU') throw err
 
+    console.warn('[inpaint] WebGPU fallback:', err)
     report('processing', 0.9, 'WebGPU inference failed, switching to WASM')
     sessions.delete(model)
     await active.session.release().catch(() => undefined)
     active.session = await ort.InferenceSession.create(active.bytes, { executionProviders: ['wasm'] })
-    active.provider = 'wasm'
+    active.backend = 'WASM'
     sessions.set(model, active)
     report('processing', 0.9, `Running ${modelNames[model]} (WASM)`)
-    return predict(active.session)
+    pixels = await predict(active.session)
   }
+  return { pixels, backend: active.backend }
 
   async function predict(session: ort.InferenceSession) {
     const outputs = await session.run(feeds)
@@ -219,7 +244,7 @@ async function inpaint(
   model: ImageModel,
   modelUrl: string,
   report: Report,
-): Promise<InpaintResult> {
+): Promise<WorkerInpaintResult> {
   const started = performance.now()
   const type = await getImageType(request.originalImage)
   const image = await createImageBitmap(request.originalImage)
@@ -240,21 +265,19 @@ async function inpaint(
   const crop = projectCrop(canvas, region, mask, original)
   const feeds = createFeeds(model, crop.rgb, crop.known)
 
-  try {
-    const prediction = await infer(model, modelUrl, feeds, report)
-    report('processing', 0.96, 'Compositing at original resolution')
-    composite(original, prediction, selection, request.featherPx, crop, canvas)
-    context.putImageData(original, x, y)
-  } finally {
+  const { pixels, backend } = await infer(model, modelUrl, feeds, report).finally(() => {
     feeds.image.dispose()
     feeds.mask.dispose()
-  }
+  })
+  report('processing', 0.96, 'Compositing at original resolution')
+  composite(original, pixels, selection, request.featherPx, crop, canvas)
+  context.putImageData(original, x, y)
 
   const cleanedBlob = await canvas.convertToBlob({ type, quality: 0.98 })
   if (cleanedBlob.type !== type) {
     throw new Error(`This browser cannot export ${type} images from a worker canvas.`)
   }
-  return { cleanedBlob, durationMs: performance.now() - started }
+  return { cleanedBlob, durationMs: performance.now() - started, backend }
 }
 
 async function handle(request: WorkerRequest) {
@@ -264,8 +287,8 @@ async function handle(request: WorkerRequest) {
 
   try {
     if (request.kind === 'init') {
-      const { provider } = await getSession(model, modelUrl, report)
-      report('idle', 1, `${modelNames[model]} ready (${backendNames[provider]})`)
+      const { backend } = await getSession(model, modelUrl, report)
+      report('idle', 1, `${modelNames[model]} ready (${backend})`)
       reply({ id, kind: 'initialized' })
     } else {
       const result = await inpaint(request, model, modelUrl, report)

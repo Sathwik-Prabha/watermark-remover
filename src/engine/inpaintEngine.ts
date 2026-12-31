@@ -1,5 +1,5 @@
-import type { InpaintResult, ProgressUpdate, WatermarkEngine } from '../types/engine'
-import type { ImageModel, WorkerCommand, WorkerRequest, WorkerResponse } from './workerProtocol'
+import type { ProgressUpdate, WatermarkEngine } from '../types/engine'
+import type { ImageModel, WorkerCommand, WorkerInpaintResult, WorkerRequest, WorkerResponse } from './workerProtocol'
 
 const DEFAULT_MODEL_URL =
   'https://huggingface.co/andraniksargsyan/migan/resolve/main/migan_pipeline_v2.onnx'
@@ -17,7 +17,7 @@ interface PendingRequest {
 export function createInpaintEngine(
   modelUrl = import.meta.env.VITE_INPAINT_MODEL_URL || DEFAULT_MODEL_URL,
   lamaUrl = import.meta.env.VITE_LAMA_MODEL_URL || DEFAULT_LAMA_URL,
-): WatermarkEngine {
+) {
   let worker: Worker | undefined
   let nextId = 0
   const pending = new Map<number, PendingRequest>()
@@ -100,7 +100,7 @@ export function createInpaintEngine(
         reportError(onProgress, error)
       }
     },
-    async removeWatermark(req, onProgress): Promise<InpaintResult> {
+    async removeWatermark(req, onProgress): Promise<WorkerInpaintResult> {
       try {
         const featherPx = req.featherPx ?? 3
         if (!Number.isFinite(featherPx) || featherPx < 0) {
@@ -118,7 +118,7 @@ export function createInpaintEngine(
         return reportError(onProgress, error)
       }
     },
-  }
+  } satisfies WatermarkEngine
 }
 
-export const inpaintEngine: WatermarkEngine = createInpaintEngine()
+export const inpaintEngine = createInpaintEngine()

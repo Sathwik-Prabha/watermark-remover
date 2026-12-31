@@ -133,7 +133,7 @@ export async function prepareAIFrames(
       }
 
       const png = pngBytes(await ffmpeg.readFile(raw))
-      const { cleanedBlob } = await inpaintEngine.removeWatermark({
+      const { cleanedBlob, backend } = await inpaintEngine.removeWatermark({
         originalImage: new Blob([png], { type: 'image/png' }),
         maskCanvas,
         featherPx: 4,
@@ -149,7 +149,7 @@ export async function prepareAIFrames(
       report({
         status: 'processing',
         progress: 0.2 + 0.65 * completed / total,
-        message: `Inpainting frame ${completed} / ${total} (${displayName})`,
+        message: `Inpainting frame ${completed} / ${total} (${displayName} · ${backend ?? 'no inference'})`,
       })
     }
 

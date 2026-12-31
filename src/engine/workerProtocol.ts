@@ -1,6 +1,8 @@
 import type { InpaintRequest, InpaintResult, ProgressUpdate } from '../types/engine'
 
 export type ImageModel = NonNullable<InpaintRequest['model']>
+export type InpaintBackend = 'WebGPU' | 'WASM'
+export type WorkerInpaintResult = InpaintResult & { backend?: InpaintBackend }
 
 export interface WorkerInpaintRequest {
   originalImage: Blob
@@ -17,5 +19,5 @@ export type WorkerRequest = WorkerCommand & { id: number; model: ImageModel; mod
 export type WorkerResponse =
   | { id: number; kind: 'progress'; update: ProgressUpdate }
   | { id: number; kind: 'initialized' }
-  | { id: number; kind: 'result'; result: InpaintResult }
+  | { id: number; kind: 'result'; result: WorkerInpaintResult }
   | { id: number; kind: 'error'; message: string }
