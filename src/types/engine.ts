@@ -38,6 +38,8 @@ export type VideoRemovalMethod = 'ai-migan' | 'ai-lama' | 'delogo'
 export interface VideoRemoveRequest {
   videoFile: File | Blob
   boxes: VideoBox[]
+  /** Exact pixel mask (white = remove). When set, AI methods use it instead of boxes. */
+  maskCanvas?: HTMLCanvasElement
   startTimeSec?: number
   endTimeSec?: number
   method?: VideoRemovalMethod

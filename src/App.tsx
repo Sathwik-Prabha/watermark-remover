@@ -232,6 +232,7 @@ export default function App() {
       method: VideoRemovalMethod,
       startTimeSec?: number,
       endTimeSec?: number,
+      maskCanvas?: HTMLCanvasElement,
     ) => {
       if (!video) return
       setVideoError(null)
@@ -255,6 +256,7 @@ export default function App() {
           {
             videoFile: video.file,
             boxes,
+            maskCanvas,
             startTimeSec,
             endTimeSec,
             method,

@@ -2,6 +2,11 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react'
 import type { VideoBox, VideoRemovalMethod } from '../types/engine'
 import { formatBytes, formatDimensions, formatVideoTime } from '../ui/format'
+import {
+  autoDetectVideoWatermark,
+  maskToOverlay,
+  measureMask,
+} from '../utils/autoDetectVideoWatermark'
 import type { LoadedVideo } from '../ui/format'
 import {
   AlertIcon,
@@ -57,6 +62,7 @@ interface VideoBoxEditorProps {
     method: VideoRemovalMethod,
     startTimeSec?: number,
     endTimeSec?: number,
+    maskCanvas?: HTMLCanvasElement,
   ) => void
   isActive?: boolean
 }
@@ -150,8 +156,22 @@ export function VideoBoxEditor({
   const [startInput, setStartInput] = useState('')
   const [endInput, setEndInput] = useState('')
   const [localError, setLocalError] = useState<string | null>(null)
+  const [detectMode, setDetectMode] = useState<'auto' | 'manual'>('auto')
+  const [sensitivity, setSensitivity] = useState(50)
+  const [isDetecting, setIsDetecting] = useState(false)
+  const [detectedBox, setDetectedBox] = useState<VideoBox | null>(null)
+  const [maskPixelCount, setMaskPixelCount] = useState(0)
+  const [hasMask, setHasMask] = useState(false)
+  const [refineTool, setRefineTool] = useState<'brush' | 'eraser'>('brush')
+  const [brushSize, setBrushSize] = useState(24)
+  const [copiedCoords, setCopiedCoords] = useState(false)
 
   const dragRef = useRef<DragState | null>(null)
+  const maskCanvasRef = useRef<HTMLCanvasElement | null>(null)
+  const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null)
+  const detectRunRef = useRef(0)
+  const paintingRef = useRef<{ pointerId: number; lastX: number; lastY: number } | null>(null)
+  const paintSegmentRef = useRef<((a: number, b: number, c: number, d: number) => void) | null>(null)
 
   // Reset boxes when a different video loads.
   useEffect(() => {
@@ -164,6 +184,12 @@ export function VideoBoxEditor({
     setEndInput('')
     setLocalError(null)
     setIsPlaying(false)
+    setDetectedBox(null)
+    setMaskPixelCount(0)
+    setHasMask(false)
+    setCopiedCoords(false)
+    maskCanvasRef.current = null
+    detectRunRef.current++
     nextBoxNumRef.current = 1
   }, [video.previewUrl, video.durationSec])
 
@@ -263,8 +289,15 @@ export function VideoBoxEditor({
       if (el && !el.paused) el.pause()
 
       const { x, y } = displayToNative(event.clientX, event.clientY)
-      setSelectedId(null)
       setLocalError(null)
+      if (detectMode === 'auto') {
+        if (isDetecting) return
+        paintingRef.current = { pointerId: event.pointerId, lastX: x, lastY: y }
+        paintSegmentRef.current?.(x, y, x, y)
+        overlay.setPointerCapture(event.pointerId)
+        return
+      }
+      setSelectedId(null)
       const initial: VideoBox = { x, y, width: 0, height: 0 }
       setDraftBox(initial)
       dragRef.current = {
@@ -276,7 +309,7 @@ export function VideoBoxEditor({
       }
       overlay.setPointerCapture(event.pointerId)
     },
-    [isBusy, displayToNative],
+    [isBusy, displayToNative, detectMode, isDetecting],
   )
 
   const startMove = useCallback(
@@ -331,6 +364,14 @@ export function VideoBoxEditor({
 
   const handlePointerMove = useCallback(
     (event: ReactPointerEvent<HTMLDivElement>) => {
+      const painting = paintingRef.current
+      if (painting && painting.pointerId === event.pointerId) {
+        const point = displayToNative(event.clientX, event.clientY)
+        paintSegmentRef.current?.(painting.lastX, painting.lastY, point.x, point.y)
+        painting.lastX = point.x
+        painting.lastY = point.y
+        return
+      }
       const state = dragRef.current
       if (!state || state.pointerId !== event.pointerId) return
       const { x, y } = displayToNative(event.clientX, event.clientY)
@@ -398,6 +439,16 @@ export function VideoBoxEditor({
       if (overlay?.hasPointerCapture(event.pointerId)) {
         overlay.releasePointerCapture(event.pointerId)
       }
+      if (paintingRef.current?.pointerId === event.pointerId) {
+        paintingRef.current = null
+        if (maskCanvasRef.current) {
+          const measured = measureMask(maskCanvasRef.current)
+          setDetectedBox(measured.box)
+          setMaskPixelCount(measured.pixelCount)
+          setCopiedCoords(false)
+        }
+        return
+      }
       const state = dragRef.current
       if (!state || state.pointerId !== event.pointerId) return
       dragRef.current = null
@@ -417,10 +468,134 @@ export function VideoBoxEditor({
     [frameSize.width, frameSize.height, video.width, video.height],
   )
 
+  const drawOverlay = useCallback((source: HTMLCanvasElement) => {
+    const canvas = overlayCanvasRef.current
+    const ctx = canvas?.getContext('2d')
+    if (!canvas || !ctx) return
+    if (canvas.width !== source.width) canvas.width = source.width
+    if (canvas.height !== source.height) canvas.height = source.height
+    ctx.clearRect(0, 0, canvas.width, canvas.height)
+    ctx.drawImage(source, 0, 0)
+  }, [])
+
+  const runDetection = useCallback(
+    async (sens: number) => {
+      const el = videoElRef.current
+      if (!el || isBusy) return
+      const runId = ++detectRunRef.current
+      setIsDetecting(true)
+      setLocalError(null)
+      setCopiedCoords(false)
+      try {
+        if (el.readyState < 1) {
+          await new Promise<void>((resolve, reject) => {
+            const timeout = window.setTimeout(() => reject(new Error('Video metadata timed out.')), 10000)
+            el.addEventListener(
+              'loadedmetadata',
+              () => {
+                window.clearTimeout(timeout)
+                resolve()
+              },
+              { once: true },
+            )
+          })
+        }
+        const result = await autoDetectVideoWatermark(el, { sensitivity: sens })
+        if (detectRunRef.current !== runId) return
+        maskCanvasRef.current = result.mask
+        setDetectedBox(result.box)
+        setMaskPixelCount(result.pixelCount)
+        setHasMask(true)
+        drawOverlay(result.overlay)
+        if (!result.box) {
+          setLocalError(
+            'No static watermark detected. Raise Sensitivity, paint it with Brush, or switch to Manual.',
+          )
+        }
+      } catch (err) {
+        if (detectRunRef.current === runId) {
+          setLocalError(err instanceof Error ? err.message : 'Auto-detection failed.')
+        }
+      } finally {
+        if (detectRunRef.current === runId) setIsDetecting(false)
+      }
+    },
+    [isBusy, drawOverlay],
+  )
+
+  // Auto-run on load / mode switch; sensitivity changes re-run cleanly (debounced).
+  useEffect(() => {
+    if (detectMode !== 'auto' || !isActive || isBusy) return
+    const timer = window.setTimeout(() => void runDetection(sensitivity), 450)
+    return () => window.clearTimeout(timer)
+  }, [detectMode, isActive, isBusy, sensitivity, video.previewUrl, runDetection])
+
+  const ensureMask = useCallback(() => {
+    if (!maskCanvasRef.current) {
+      const canvas = document.createElement('canvas')
+      canvas.width = video.width
+      canvas.height = video.height
+      maskCanvasRef.current = canvas
+      setHasMask(true)
+    }
+    return maskCanvasRef.current
+  }, [video.width, video.height])
+
+  const paintSegment = useCallback(
+    (fromX: number, fromY: number, toX: number, toY: number) => {
+      const mask = ensureMask()
+      const ctx = mask.getContext('2d')
+      if (!ctx) return
+      ctx.save()
+      ctx.lineCap = 'round'
+      ctx.lineJoin = 'round'
+      ctx.lineWidth = brushSize
+      ctx.globalCompositeOperation = refineTool === 'eraser' ? 'destination-out' : 'source-over'
+      ctx.strokeStyle = '#fff'
+      ctx.beginPath()
+      ctx.moveTo(fromX, fromY)
+      ctx.lineTo(toX, toY)
+      ctx.stroke()
+      ctx.restore()
+      drawOverlay(maskToOverlay(mask))
+    },
+    [ensureMask, brushSize, refineTool, drawOverlay],
+  )
+
+  paintSegmentRef.current = paintSegment
+
+  const copyCoordsForColab = useCallback(async () => {
+    if (!detectedBox) return
+    const cropX = Math.max(
+      0,
+      Math.min(video.width - Math.min(512, video.width), Math.round(detectedBox.x + detectedBox.width / 2 - 256)),
+    )
+    const cropY = Math.max(
+      0,
+      Math.min(video.height - Math.min(512, video.height), Math.round(detectedBox.y + detectedBox.height / 2 - 256)),
+    )
+    const text = [
+      `x=${detectedBox.x}, y=${detectedBox.y}, width=${detectedBox.width}, height=${detectedBox.height}`,
+      `crop512_x=${cropX}, crop512_y=${cropY}`,
+      `mask_in_crop_x=${detectedBox.x - cropX}, mask_in_crop_y=${detectedBox.y - cropY}`,
+      `video_width=${video.width}, video_height=${video.height}`,
+    ].join('\n')
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopiedCoords(true)
+    } catch {
+      setLocalError('Clipboard copy was blocked by the browser.')
+    }
+  }, [detectedBox, video.width, video.height])
+
   const handleSubmit = useCallback(() => {
-    if (isBusy) return
+    if (isBusy || isDetecting) return
     setLocalError(null)
-    if (boxes.length === 0) {
+    if (detectMode === 'auto' && (!detectedBox || !maskCanvasRef.current || maskPixelCount === 0)) {
+      setLocalError('Auto-detect or paint the exact watermark outline first.')
+      return
+    }
+    if (detectMode === 'manual' && boxes.length === 0) {
       setLocalError('Draw at least one box over a watermark first.')
       return
     }
@@ -444,6 +619,14 @@ export function VideoBoxEditor({
       return
     }
 
+    if (detectMode === 'auto' && detectedBox && maskCanvasRef.current) {
+      const maskClone = document.createElement('canvas')
+      maskClone.width = maskCanvasRef.current.width
+      maskClone.height = maskCanvasRef.current.height
+      maskClone.getContext('2d')?.drawImage(maskCanvasRef.current, 0, 0)
+      onSubmit([detectedBox], method, startTimeSec, endTimeSec, maskClone)
+      return
+    }
     const payload: VideoBox[] = boxes.map(({ x, y, width, height }) => ({
       x: Math.round(x),
       y: Math.round(y),
@@ -451,7 +634,19 @@ export function VideoBoxEditor({
       height: Math.round(height),
     }))
     onSubmit(payload, method, startTimeSec, endTimeSec)
-  }, [isBusy, boxes, method, startInput, endInput, duration, onSubmit])
+  }, [
+    isBusy,
+    isDetecting,
+    detectMode,
+    detectedBox,
+    maskPixelCount,
+    boxes,
+    method,
+    startInput,
+    endInput,
+    duration,
+    onSubmit,
+  ])
 
   const activeMethodMeta = VIDEO_METHODS.find((m) => m.id === method) ?? VIDEO_METHODS[0]
   const combinedError = error ?? localError
@@ -502,6 +697,37 @@ export function VideoBoxEditor({
           <span className="hidden text-[11px] tabular-nums text-[var(--wm-text-dim)] xl:inline">
             {formatBytes(video.sizeBytes)}
           </span>
+        </div>
+
+        <div
+          className="flex items-center gap-0.5 rounded-lg border p-0.5"
+          style={{ backgroundColor: 'var(--wm-bg-subtle)', borderColor: 'var(--wm-border)' }}
+          role="radiogroup"
+          aria-label="Watermark selection mode"
+        >
+          {(
+            [
+              { id: 'auto', label: 'Auto Detect' },
+              { id: 'manual', label: 'Manual' },
+            ] as const
+          ).map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              role="radio"
+              aria-checked={detectMode === opt.id}
+              disabled={isBusy || isDetecting}
+              onClick={() => setDetectMode(opt.id)}
+              className="wm-btn h-7 rounded-md px-2.5 text-[11px]"
+              style={{
+                backgroundColor: detectMode === opt.id ? 'var(--wm-accent-soft)' : 'transparent',
+                color: detectMode === opt.id ? '#99f6e4' : 'var(--wm-text-muted)',
+                borderColor: detectMode === opt.id ? 'rgba(45, 212, 191, 0.42)' : 'transparent',
+              }}
+            >
+              {opt.label}
+            </button>
+          ))}
         </div>
 
         {/* 3-option Video Removal Method selector */}
@@ -562,7 +788,11 @@ export function VideoBoxEditor({
           >
             <BoxIcon className="h-3.5 w-3.5" />
             <span>
-              {boxes.length} {boxes.length === 1 ? 'box' : 'boxes'}
+              {detectMode === 'auto'
+                ? detectedBox
+                  ? '1 outline'
+                  : '0 outlines'
+                : `${boxes.length} ${boxes.length === 1 ? 'box' : 'boxes'}`}
             </span>
           </span>
         </div>
@@ -581,7 +811,19 @@ export function VideoBoxEditor({
           <SparkleIcon className="h-3 w-3 shrink-0 text-[var(--wm-accent)]" />
         )}
         <span>{activeMethodMeta.hint}</span>
-        {boxes.length === 0 && !draftBox && (
+        {detectMode === 'auto' && (
+          <>
+            <span aria-hidden="true" className="opacity-45">·</span>
+            <span className="font-medium text-[var(--wm-text)]">
+              {isDetecting
+                ? 'Auto-detecting static watermark…'
+                : detectedBox
+                  ? `Exact outline ${detectedBox.width}×${detectedBox.height} · ${maskPixelCount.toLocaleString()} px — refine, then Confirm & Remove`
+                  : 'Auto-detect will outline the static watermark'}
+            </span>
+          </>
+        )}
+        {detectMode === 'manual' && boxes.length === 0 && !draftBox && (
           <>
             <span aria-hidden="true" className="opacity-45">
               ·
@@ -664,7 +906,16 @@ export function VideoBoxEditor({
             role="application"
             aria-label="Watermark box editor. Drag to draw boxes around video watermarks."
           >
-            {boxes.map((box, index) => {
+            {detectMode === 'auto' && (
+              <canvas
+                ref={overlayCanvasRef}
+                width={video.width}
+                height={video.height}
+                className="pointer-events-none absolute inset-0 h-full w-full"
+                aria-label="Exact detected watermark outline preview"
+              />
+            )}
+            {(detectMode === 'manual' ? boxes : []).map((box, index) => {
               const isSelected = box.id === selectedId
               const scaleX = frameSize.width / Math.max(1, video.width)
               const scaleY = frameSize.height / Math.max(1, video.height)
@@ -876,6 +1127,81 @@ export function VideoBoxEditor({
           borderColor: 'var(--wm-border)',
         }}
       >
+        {detectMode === 'auto' && (
+          <div className="mx-auto mb-2.5 flex max-w-7xl flex-wrap items-center gap-x-4 gap-y-2 border-b pb-2.5" style={{ borderColor: 'var(--wm-border)' }}>
+            <button
+              type="button"
+              className="wm-btn wm-btn-secondary h-8 px-3 text-xs"
+              disabled={isBusy || isDetecting}
+              onClick={() => void runDetection(sensitivity)}
+            >
+              {isDetecting ? 'Detecting…' : 'Auto-Detect Watermark'}
+            </button>
+            <label className="flex items-center gap-2 text-xs text-[var(--wm-text-muted)]">
+              Sensitivity {sensitivity}%
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={1}
+                value={sensitivity}
+                disabled={isBusy}
+                onChange={(e) => setSensitivity(Number(e.target.value))}
+                className="wm-slider w-32"
+                style={sliderStyle(sensitivity, 0, 100)}
+                aria-label="Auto-detection sensitivity"
+              />
+            </label>
+            <div className="flex items-center gap-0.5 rounded-lg border p-0.5" style={{ backgroundColor: 'var(--wm-bg-subtle)', borderColor: 'var(--wm-border)' }} role="radiogroup" aria-label="Refine tool">
+              {(['brush', 'eraser'] as const).map((tool) => (
+                <button
+                  key={tool}
+                  type="button"
+                  role="radio"
+                  aria-checked={refineTool === tool}
+                  disabled={isBusy || isDetecting}
+                  onClick={() => setRefineTool(tool)}
+                  className="wm-btn h-7 rounded-md px-2.5 text-[11px] capitalize"
+                  style={{
+                    backgroundColor: refineTool === tool ? 'var(--wm-surface-active)' : 'transparent',
+                    color: refineTool === tool ? 'var(--wm-text)' : 'var(--wm-text-muted)',
+                    borderColor: 'transparent',
+                  }}
+                >
+                  {tool === 'brush' ? 'Brush' : 'Eraser'}
+                </button>
+              ))}
+            </div>
+            <label className="flex items-center gap-2 text-xs text-[var(--wm-text-muted)]">
+              Brush {brushSize}px
+              <input
+                type="range"
+                min={4}
+                max={80}
+                step={2}
+                value={brushSize}
+                disabled={isBusy}
+                onChange={(e) => setBrushSize(Number(e.target.value))}
+                className="wm-slider w-24"
+                style={sliderStyle(brushSize, 4, 80)}
+                aria-label="Refine brush size"
+              />
+            </label>
+            <button
+              type="button"
+              className="wm-btn wm-btn-secondary h-8 px-3 text-xs"
+              disabled={!detectedBox || isBusy || isDetecting}
+              onClick={() => void copyCoordsForColab()}
+            >
+              {copiedCoords ? 'Copied ✓' : 'Copy Coords for Colab'}
+            </button>
+            {hasMask && detectedBox && (
+              <span className="text-[11px] tabular-nums text-[var(--wm-text-muted)]">
+                x={detectedBox.x} y={detectedBox.y} {detectedBox.width}×{detectedBox.height}
+              </span>
+            )}
+          </div>
+        )}
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-2.5">
           {/* Timed watermark controls */}
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
@@ -972,7 +1298,7 @@ export function VideoBoxEditor({
 
           {/* Box clear + Primary CTA */}
           <div className="ml-auto flex items-center gap-2">
-            {boxes.length > 0 && (
+            {detectMode === 'manual' && boxes.length > 0 && (
               <button
                 type="button"
                 className="wm-btn wm-btn-secondary h-9 px-3 text-xs"
@@ -990,16 +1316,22 @@ export function VideoBoxEditor({
               type="button"
               className="wm-btn wm-btn-primary h-10 px-5 text-sm"
               onClick={handleSubmit}
-              disabled={boxes.length === 0 || isBusy}
+              disabled={
+                isBusy ||
+                isDetecting ||
+                (detectMode === 'auto'
+                  ? !detectedBox || maskPixelCount === 0
+                  : boxes.length === 0)
+              }
             >
               <SparkleIcon className="h-4 w-4" />
-              <span>Remove Watermark</span>
+              <span>{detectMode === 'auto' ? 'Confirm & Remove' : 'Remove Watermark'}</span>
             </button>
           </div>
         </div>
 
         {/* Selected boxes list for quick inspection/deletion */}
-        {boxes.length > 0 && (
+        {detectMode === 'manual' && boxes.length > 0 && (
           <div className="mx-auto mt-2 flex max-w-7xl flex-wrap items-center gap-1.5 border-t pt-2" style={{ borderColor: 'var(--wm-border)' }}>
             {boxes.map((box, idx) => {
               const isSelected = box.id === selectedId

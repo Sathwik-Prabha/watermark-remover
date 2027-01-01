@@ -36,6 +36,14 @@ function videoMask(request: VideoRemoveRequest, width: number, height: number) {
   canvas.height = height
   const ctx = canvas.getContext('2d', { alpha: false })
   if (!ctx) throw new Error('Could not create the video mask canvas.')
+  ctx.fillStyle = '#000'
+  ctx.fillRect(0, 0, width, height)
+  if (request.maskCanvas) {
+    // Exact pixel mask from auto-detect/manual refine; untouched pixels stay crisp.
+    ctx.imageSmoothingEnabled = false
+    ctx.drawImage(request.maskCanvas, 0, 0, width, height)
+    return canvas
+  }
   ctx.fillStyle = '#fff'
   for (const box of request.boxes) {
     const x = Math.max(0, Math.floor(box.x))
@@ -136,7 +144,7 @@ export async function prepareAIFrames(
       const { cleanedBlob, backend } = await inpaintEngine.removeWatermark({
         originalImage: new Blob([png], { type: 'image/png' }),
         maskCanvas,
-        featherPx: 4,
+        featherPx: request.maskCanvas ? 0 : 4,
         model,
       }, (update) => {
         if (completed === 0 && update.status === 'loading-model') {
